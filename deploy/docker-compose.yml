@@ -1,0 +1,24 @@
+# FMS service skeleton. Secrets are injected at runtime, never baked into the
+# image. See docs/deployment/README.md for the full environment-variable list.
+services:
+  fms:
+    build:
+      context: ..
+      dockerfile: deploy/Containerfile
+    environment:
+      FMS_ENV: production
+      FMS_HTTP_ADDR: ":8080"
+      FMS_DATA_DIR: "/data"
+      # FMS_MASTER_KEY is required in production (base64 32-byte KEK).
+      FMS_MASTER_KEY: "${FMS_MASTER_KEY}"
+      FMS_LOG_LEVEL: "info"
+      FMS_OTEL_EXPORTER_OTLP_ENDPOINT: "${FMS_OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+      FMS_OTEL_SERVICE_NAME: "fms"
+      FMS_IDLE_TIMEOUT: "15m"
+    ports:
+      - "8080:8080"
+    volumes:
+      - fms-data:/data
+
+volumes:
+  fms-data:

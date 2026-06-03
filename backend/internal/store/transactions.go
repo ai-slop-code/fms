@@ -58,6 +58,11 @@ type txPayload struct {
 	BalanceCents      *int64  `json:"balance_cents"`
 	CategoryUUID      *string `json:"category_uuid"`
 	TransferGroupUUID *string `json:"transfer_group_uuid"`
+	// Loan payment split (06-loans-and-mortgages §5.3); only valid on a
+	// loan/mortgage product.
+	LoanPrincipalCents *int64  `json:"loan_principal_cents"`
+	LoanInterestCents  *int64  `json:"loan_interest_cents"`
+	LoanPaymentType    *string `json:"loan_payment_type"`
 }
 
 // Apply validates transaction invariants and mutates the projection.
@@ -86,11 +91,11 @@ func (TransactionApplier) Apply(ctx context.Context, ac opsync.ApplyCtx, op opsy
 
 func applyTxCreate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPayload) error {
 	productUUID := strDeref(p.ProductUUID)
-	var productCurrency string
+	var productCurrency, productKind string
 	var productDeleted int
 	err := ac.Tx.QueryRowContext(ctx,
-		`SELECT currency, deleted FROM products WHERE uuid = ?`, productUUID).
-		Scan(&productCurrency, &productDeleted)
+		`SELECT currency, kind, deleted FROM products WHERE uuid = ?`, productUUID).
+		Scan(&productCurrency, &productKind, &productDeleted)
 	if err == sql.ErrNoRows {
 		return opsync.Reject("unknown product_uuid")
 	}
@@ -127,18 +132,58 @@ func applyTxCreate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPay
 	if !validRFC3339(bookedAt) {
 		return opsync.Reject("booked_at must be an RFC3339 timestamp")
 	}
+	if err := validateLoanFields(productKind, direction, *p.AmountCents, p); err != nil {
+		return err
+	}
 
 	_, err = ac.Tx.ExecContext(ctx,
 		`INSERT INTO transactions
 		   (uuid, product_uuid, booked_at, direction, amount_cents, currency, status,
 		    counterparty, counterparty_iban, description, fee_cents, balance_cents,
-		    category_uuid, transfer_group_uuid, source)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual')
+		    category_uuid, transfer_group_uuid, source,
+		    loan_principal_cents, loan_interest_cents, loan_payment_type)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)
 		 ON CONFLICT(uuid) DO NOTHING`,
 		uuid, productUUID, bookedAt, direction, *p.AmountCents, currency, status,
 		nullStr(p.Counterparty), nullStr(p.CounterpartyIBAN), nullStr(p.Description),
-		fee, nullInt(p.BalanceCents), nullStr(p.CategoryUUID), nullStr(p.TransferGroupUUID))
+		fee, nullInt(p.BalanceCents), nullStr(p.CategoryUUID), nullStr(p.TransferGroupUUID),
+		nullInt(p.LoanPrincipalCents), nullInt(p.LoanInterestCents), nullStr(p.LoanPaymentType))
 	return err
+}
+
+// validateLoanFields enforces the loan-payment split rules (§5.3): the fields
+// are only valid on a loan/mortgage product, must be `out`, the
+// principal+interest split must reconcile to the amount, and the type must be
+// scheduled or extra. For non-loan products the fields must be absent.
+func validateLoanFields(productKind, direction string, amount int64, p txPayload) error {
+	isLoan := productKind == "loan" || productKind == "mortgage"
+	present := p.LoanPrincipalCents != nil || p.LoanInterestCents != nil || p.LoanPaymentType != nil
+	if !isLoan {
+		if present {
+			return opsync.Reject("loan fields are only valid on a loan or mortgage product")
+		}
+		return nil
+	}
+	if !present {
+		return nil // a plain transaction on a loan product is allowed (e.g. drawdown)
+	}
+	if direction != "out" {
+		return opsync.Reject("loan payments must have direction out")
+	}
+	if p.LoanPaymentType != nil && *p.LoanPaymentType != "scheduled" && *p.LoanPaymentType != "extra" {
+		return opsync.Reject("loan_payment_type must be scheduled or extra")
+	}
+	if p.LoanPrincipalCents != nil && *p.LoanPrincipalCents < 0 {
+		return opsync.Reject("loan_principal_cents must be non-negative")
+	}
+	if p.LoanInterestCents != nil && *p.LoanInterestCents < 0 {
+		return opsync.Reject("loan_interest_cents must be non-negative")
+	}
+	if p.LoanPrincipalCents != nil && p.LoanInterestCents != nil &&
+		*p.LoanPrincipalCents+*p.LoanInterestCents != amount {
+		return opsync.Reject("loan principal + interest must equal amount_cents")
+	}
+	return nil
 }
 
 func applyTxUpdate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPayload) error {
@@ -177,6 +222,15 @@ func applyTxUpdate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPay
 	if p.BookedAt != nil && !validRFC3339(*p.BookedAt) {
 		return opsync.Reject("booked_at must be an RFC3339 timestamp")
 	}
+	if p.LoanPaymentType != nil && *p.LoanPaymentType != "scheduled" && *p.LoanPaymentType != "extra" {
+		return opsync.Reject("loan_payment_type must be scheduled or extra")
+	}
+	if p.LoanPrincipalCents != nil && *p.LoanPrincipalCents < 0 {
+		return opsync.Reject("loan_principal_cents must be non-negative")
+	}
+	if p.LoanInterestCents != nil && *p.LoanInterestCents < 0 {
+		return opsync.Reject("loan_interest_cents must be non-negative")
+	}
 
 	sets := []string{}
 	args := []any{}
@@ -203,6 +257,9 @@ func applyTxUpdate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPay
 	addInt("balance_cents", p.BalanceCents)
 	addStr("category_uuid", p.CategoryUUID)
 	addStr("transfer_group_uuid", p.TransferGroupUUID)
+	addInt("loan_principal_cents", p.LoanPrincipalCents)
+	addInt("loan_interest_cents", p.LoanInterestCents)
+	addStr("loan_payment_type", p.LoanPaymentType)
 	if len(sets) == 0 {
 		return nil
 	}

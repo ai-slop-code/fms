@@ -50,6 +50,8 @@ export const useProductsStore = defineStore('products', () => {
 
   const currentAccounts = computed(() => products.value.filter((p) => p.kind === 'current'))
   const creditCards = computed(() => products.value.filter((p) => p.kind === 'credit_card'))
+  const loans = computed(() => products.value.filter((p) => p.kind === 'loan'))
+  const mortgages = computed(() => products.value.filter((p) => p.kind === 'mortgage'))
 
   function getProduct(uuid: string): ProductRow | undefined {
     return products.value.find((p) => p.uuid === uuid)
@@ -119,6 +121,8 @@ export const useProductsStore = defineStore('products', () => {
     banks,
     currentAccounts,
     creditCards,
+    loans,
+    mortgages,
     start,
     stop,
     getProduct,

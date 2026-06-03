@@ -15,7 +15,7 @@ const emit = defineEmits<{ saved: [uuid: string] }>()
 const store = useProductsStore()
 const { banks } = storeToRefs(store)
 
-const kind = ref<'current' | 'credit_card'>('current')
+const kind = ref<'current' | 'credit_card' | 'loan' | 'mortgage'>('current')
 const name = ref('')
 const bankCode = ref('')
 const currency = ref('EUR')
@@ -32,6 +32,8 @@ const isEdit = computed(() => Boolean(props.product))
 const kindOptions = [
   { label: 'Current account', value: 'current' },
   { label: 'Credit card', value: 'credit_card' },
+  { label: 'Loan', value: 'loan' },
+  { label: 'Mortgage', value: 'mortgage' },
 ]
 
 const bankOptions = computed(() => banks.value.map((b) => ({ label: b.name, value: b.code })))

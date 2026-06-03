@@ -70,8 +70,8 @@ func (ProductApplier) Apply(ctx context.Context, ac opsync.ApplyCtx, op opsync.O
 
 func applyProductCreate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p productPayload) error {
 	kind := strings.TrimSpace(strDeref(p.Kind))
-	if kind != "current" && kind != "credit_card" {
-		return opsync.Reject("kind must be current or credit_card")
+	if !validProductKind(kind) {
+		return opsync.Reject("kind must be current, credit_card, loan or mortgage")
 	}
 	name := strings.TrimSpace(strDeref(p.Name))
 	if name == "" {
@@ -262,6 +262,17 @@ func validCurrency(c string) bool {
 }
 
 func validDayOfMonth(d int64) bool { return d >= 1 && d <= 28 }
+
+// validProductKind reports whether kind is a known product kind. Loan/mortgage
+// kinds are added by 06-loans-and-mortgages; their terms live in loan_terms.
+func validProductKind(kind string) bool {
+	switch kind {
+	case "current", "credit_card", "loan", "mortgage":
+		return true
+	default:
+		return false
+	}
+}
 
 func strDeref(p *string) string {
 	if p == nil {

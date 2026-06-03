@@ -16,7 +16,7 @@ import UiMoney from '@/components/ui/UiMoney.vue'
 
 const store = useProductsStore()
 const router = useRouter()
-const { currentAccounts, creditCards } = storeToRefs(store)
+const { currentAccounts, creditCards, loans, mortgages } = storeToRefs(store)
 
 const showForm = ref(false)
 const txByProduct = ref<Map<string, TransactionRow[]>>(new Map())
@@ -51,10 +51,22 @@ function availableCredit(product: ProductRow): number {
     .availableCreditCents
 }
 
-const hasProducts = computed(() => currentAccounts.value.length > 0 || creditCards.value.length > 0)
+const hasProducts = computed(
+  () =>
+    currentAccounts.value.length > 0 ||
+    creditCards.value.length > 0 ||
+    loans.value.length > 0 ||
+    mortgages.value.length > 0,
+)
+
+const debtProducts = computed(() => [...loans.value, ...mortgages.value])
 
 function open(uuid: string): void {
   void router.push(`/products/${uuid}`)
+}
+
+function openLoan(uuid: string): void {
+  void router.push(`/loans/${uuid}`)
 }
 </script>
 
@@ -95,6 +107,18 @@ function open(uuid: string): void {
             <UiBadge variant="neutral">Available</UiBadge>
             <UiMoney :amount-cents="availableCredit(p)" :currency="p.currency" />
           </div>
+        </UiCard>
+      </div>
+    </section>
+
+    <section v-if="debtProducts.length" class="products__group">
+      <h2 class="products__group-title">Debt</h2>
+      <div class="products__grid">
+        <UiCard v-for="p in debtProducts" :key="p.uuid" :title="p.name">
+          <button class="products__row" @click="openLoan(p.uuid)">
+            <span class="products__bank">{{ p.bank_code }}</span>
+            <UiBadge variant="neutral">{{ p.kind === 'mortgage' ? 'Mortgage' : 'Loan' }}</UiBadge>
+          </button>
         </UiCard>
       </div>
     </section>

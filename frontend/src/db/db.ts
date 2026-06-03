@@ -23,7 +23,7 @@ export interface MetaRow {
   value: unknown
 }
 
-export type ProductKind = 'current' | 'credit_card'
+export type ProductKind = 'current' | 'credit_card' | 'loan' | 'mortgage'
 
 /** Local projection of a `product` entity (05-products-and-ledger §3.2). */
 export interface ProductRow {
@@ -60,6 +60,40 @@ export interface TransactionRow {
   balance_cents?: number | null
   category_uuid?: string | null
   transfer_group_uuid?: string | null
+  // Loan payment split (06-loans-and-mortgages §5.3); only set on loan/mortgage
+  // products.
+  loan_principal_cents?: number | null
+  loan_interest_cents?: number | null
+  loan_payment_type?: LoanPaymentType | null
+  deleted: number // 0 | 1 (indexed)
+  updated_at: string
+}
+
+export type LoanMethod = 'annuity' | 'linear'
+export type LoanPaymentType = 'scheduled' | 'extra'
+
+/** Local projection of a `loan_term` entity (06-loans-and-mortgages §3.2). */
+export interface LoanTermRow {
+  uuid: string
+  product_uuid: string
+  principal_cents: number
+  annual_rate_bps?: number | null
+  term_months: number
+  start_date: string
+  amortization: LoanMethod
+  payment_day?: number | null
+  property_uuid?: string | null
+  deleted: number // 0 | 1 (indexed)
+  updated_at: string
+}
+
+/** Local projection of a `loan_refix` entity (06-loans-and-mortgages §3.3). */
+export interface RefixPeriodRow {
+  uuid: string
+  product_uuid: string
+  from_date: string
+  to_date: string
+  annual_rate_bps: number
   deleted: number // 0 | 1 (indexed)
   updated_at: string
 }
@@ -76,6 +110,8 @@ export class FmsDatabase extends Dexie {
   meta!: Table<MetaRow, string>
   products!: Table<ProductRow, string>
   transactions!: Table<TransactionRow, string>
+  loan_terms!: Table<LoanTermRow, string>
+  loan_refix_periods!: Table<RefixPeriodRow, string>
   banks!: Table<BankRow, string>
 
   constructor() {
@@ -92,6 +128,16 @@ export class FmsDatabase extends Dexie {
       meta: 'key',
       products: 'uuid, kind, bank_code, deleted',
       transactions: 'uuid, product_uuid, booked_at, status, deleted, [product_uuid+booked_at]',
+      banks: 'code',
+    })
+    // v3 adds the loan & mortgage projection tables (06-loans-and-mortgages §6.1).
+    this.version(3).stores({
+      outbox: '++localId, op_id, entity_kind, entity_uuid, state',
+      meta: 'key',
+      products: 'uuid, kind, bank_code, deleted',
+      transactions: 'uuid, product_uuid, booked_at, status, deleted, [product_uuid+booked_at]',
+      loan_terms: 'uuid, product_uuid, deleted',
+      loan_refix_periods: 'uuid, product_uuid, from_date, deleted',
       banks: 'code',
     })
   }

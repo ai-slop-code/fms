@@ -63,6 +63,8 @@ func (s *Server) Routes() http.Handler {
 		}
 
 		mux.HandleFunc("GET /api/reference/banks", s.requireSession(s.referenceBanks))
+
+		mux.HandleFunc("GET /api/loans/{product_uuid}/schedule", s.requireSession(s.getLoanSchedule))
 	}
 
 	// Unknown /api/ routes return a JSON envelope; real API routes registered by

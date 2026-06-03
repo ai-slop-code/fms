@@ -112,6 +112,8 @@ func run() error {
 	srv.Sync = opsync.NewRegistry()
 	srv.Sync.Register(store.ProductApplier{})
 	srv.Sync.Register(store.TransactionApplier{})
+	srv.Sync.Register(store.LoanTermApplier{})
+	srv.Sync.Register(store.LoanRefixApplier{})
 
 	srv.SetReady()
 

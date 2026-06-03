@@ -26,4 +26,4 @@ When implementing a new feature:
 | Sync substrate (op-log) | [03-sync-substrate.md](./03-sync-substrate.md) | ✅ |
 | Frontend shell (PWA) | [04-frontend-shell.md](./04-frontend-shell.md) | ✅ |
 | Products & transaction ledger | [05-products-and-ledger.md](./05-products-and-ledger.md) | ✅ |
-| Loans & mortgages | [06-loans-and-mortgages.md](./06-loans-and-mortgages.md) | |
+| Loans & mortgages | [06-loans-and-mortgages.md](./06-loans-and-mortgages.md) | ✅ |

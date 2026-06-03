@@ -35,6 +35,11 @@ const router = createRouter({
           name: 'product-ledger',
           component: () => import('@/views/Products/ProductLedgerView.vue'),
         },
+        {
+          path: 'loans/:uuid',
+          name: 'loan-detail',
+          component: () => import('@/views/Loans/LoanDetailView.vue'),
+        },
       ],
     },
   ],

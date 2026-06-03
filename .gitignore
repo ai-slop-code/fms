@@ -11,5 +11,8 @@ backend/data/
 *.out
 coverage.*
 
+# Personal transaction sample data — never commit
+specs/trx_samples/
+
 # OS / editor
 .DS_Store

@@ -124,6 +124,7 @@ CREATE TABLE transactions (
   uuid                TEXT NOT NULL UNIQUE,            -- client-minted (sync)
   product_uuid        TEXT NOT NULL REFERENCES products(uuid),
   booked_at           TEXT NOT NULL,                   -- RFC3339 UTC (tx date/time)
+  value_date          TEXT,                            -- RFC3339 UTC settled/value date (reserved; import)
   direction           TEXT NOT NULL,                   -- 'in' | 'out'
   amount_cents        INTEGER NOT NULL,                -- unsigned (> 0)
   currency            TEXT NOT NULL,                   -- must equal product.currency
@@ -132,8 +133,9 @@ CREATE TABLE transactions (
   counterparty_iban   TEXT,
   description         TEXT,
   fee_cents           INTEGER NOT NULL DEFAULT 0,
-  balance_cents       INTEGER,                         -- stored running balance if known (import)
+  balance_cents       INTEGER,                         -- stored running balance if known (Revolut import only)
   bank_category       TEXT,                            -- bank-provided category (reserved; import)
+  bank_tx_type        TEXT,                            -- bank transaction type string (reserved; import; transfer/category signal)
   category_uuid       TEXT,                            -- reserved for task #3 (no FK yet)
   transfer_group_uuid TEXT,                            -- reserved for task #5 (Sankey)
   external_ref        TEXT,                            -- bank reference (reserved; import)
@@ -149,9 +151,26 @@ CREATE INDEX idx_tx_dedup ON transactions(product_uuid, dedup_hash);
 ```
 
 Conventions: money in integer cents; timestamps RFC3339 UTC; booleans 0/1;
-indexes on hot `WHERE` columns (house rule §2.4). `external_ref`,
-`dedup_hash`, `bank_category` are nullable and unused by this spec — added
-now so the import feature needs no migration churn.
+indexes on hot `WHERE` columns (house rule §2.4). `value_date`,
+`bank_category`, `bank_tx_type`, `external_ref`, `dedup_hash` are nullable
+and unused by this spec — added now so the import feature needs no migration
+churn. They are sized against the real bank exports in `specs/trx_samples/`:
+Revolut (`Type`, `Started`/`Completed Date`, `Fee`, `Balance`), SLSP
+(`Typ transakcie`, `Kategória`, `IBAN partnera`, `Referenčné číslo`,
+VS/SS/KS symbols), and VUB (`TRANSACTION TYPE`). `bank_tx_type` is the one
+extra field present in **all three** exports and is the primary transfer /
+category hint for tasks #3/#5.
+
+> Import-format note (handled by task #2, not here): the three banks differ
+> wildly — **Revolut** is UTF-8 CSV with `.` decimals and a running
+> `Balance`; **SLSP** is UTF-16-LE, `;`-delimited, Slovak headers, comma
+> decimals + space thousands (`1 000,00`), **no balance column**; **VUB**
+> is a legacy **binary `.xls`** (BIFF, code page 1250) with a metadata
+> preamble before a `DATE | TRANSACTION TYPE | DESCRIPTION | AMOUNT |
+> CURRENCY` header, signed `- 7,00` / `+ 310,25` amounts, and **no balance
+> column**. The model below is deliberately format-agnostic so all three
+> map onto it. SLSP's separate VS/SS/KS symbols and VUB's embedded refs
+> both fold into `description`/`external_ref`.
 
 ---
 
@@ -225,9 +244,11 @@ Architecture §9). House rule: compute at render, store cents.
 - **Product balance** (`useProductBalance`):
   `opening_balance_cents + Σ(posted in) − Σ(posted out) − Σ(posted fee)`.
   `pending` shown separately as "pending"; `reverted` excluded.
-- **Running balance** in the ledger: use stored `balance_cents` when
-  present (import path), else compute incrementally from opening balance in
-  `booked_at` order.
+- **Running balance** in the ledger: **computing incrementally from the
+  opening balance in `booked_at` order is the primary path** — only
+  Revolut exports a per-row `Balance`, while SLSP and VUB do not. Use a
+  stored `balance_cents` when present (Revolut import) as a cross-check /
+  display value, otherwise always compute.
 - **Credit card** (`useCreditCardSummary`):
   - current outstanding = balance computed as above (negative = owed).
   - available credit = `credit_limit_cents − outstanding`.

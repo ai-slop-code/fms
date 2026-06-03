@@ -15,6 +15,13 @@ services:
       FMS_OTEL_EXPORTER_OTLP_ENDPOINT: "${FMS_OTEL_EXPORTER_OTLP_ENDPOINT:-}"
       FMS_OTEL_SERVICE_NAME: "fms"
       FMS_IDLE_TIMEOUT: "15m"
+      # Auth & crypto (02-auth-and-tenancy).
+      FMS_SESSION_TTL: "720h"
+      FMS_ARGON2_MEMORY_KIB: "65536"
+      FMS_ARGON2_ITERATIONS: "3"
+      FMS_ARGON2_PARALLELISM: "2"
+      FMS_PASSWORD_MIN_LENGTH: "10"
+      FMS_FIRST_USER_IS_OPERATOR: "true"
     ports:
       - "8080:8080"
     volumes:

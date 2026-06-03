@@ -4,11 +4,16 @@
 package api
 
 import (
+	"database/sql"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
 
+	"github.com/lubosbabjak/fms/backend/internal/auth"
 	"github.com/lubosbabjak/fms/backend/internal/config"
+	"github.com/lubosbabjak/fms/backend/internal/control"
+	opsync "github.com/lubosbabjak/fms/backend/internal/sync"
+	"github.com/lubosbabjak/fms/backend/internal/tenant"
 	"github.com/lubosbabjak/fms/backend/web"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -19,6 +24,12 @@ import (
 type Server struct {
 	Cfg *config.Config
 	Log *slog.Logger
+
+	ControlDB *sql.DB
+	Control   *control.Store
+	Tenants   *tenant.Manager
+	Auth      *auth.Service
+	Sync      *opsync.Registry
 
 	ready atomic.Bool
 }
@@ -39,6 +50,20 @@ func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.HandleFunc("GET /readyz", s.readyz)
+
+	if s.Auth != nil {
+		mux.HandleFunc("POST /api/auth/register", s.register)
+		mux.HandleFunc("POST /api/auth/login", s.login)
+		mux.HandleFunc("POST /api/auth/logout", s.requireSession(s.logout))
+		mux.HandleFunc("GET /api/auth/me", s.requireSession(s.me))
+
+		if s.Sync != nil {
+			mux.HandleFunc("POST /api/sync/push", s.requireSession(s.syncPush))
+			mux.HandleFunc("GET /api/sync/pull", s.requireSession(s.syncPull))
+		}
+
+		mux.HandleFunc("GET /api/reference/banks", s.requireSession(s.referenceBanks))
+	}
 
 	// Unknown /api/ routes return a JSON envelope; real API routes registered by
 	// later specs take precedence over this catch-all.

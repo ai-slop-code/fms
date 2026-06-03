@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,6 +29,13 @@ type Config struct {
 	OTLPEndpoint    string
 	OTelServiceName string
 	IdleTimeout     time.Duration
+
+	SessionTTL          time.Duration
+	Argon2MemoryKiB     uint32
+	Argon2Iterations    uint32
+	Argon2Parallelism   uint8
+	FirstUserIsOperator bool
+	PasswordMinLength   int
 
 	// MasterKeyIsDevDefault is true when the insecure development master key was
 	// substituted because FMS_MASTER_KEY was not set. The caller should log a
@@ -67,6 +75,38 @@ func Load() (*Config, error) {
 	}
 	cfg.IdleTimeout = idle
 
+	ttl, err := time.ParseDuration(getenv("FMS_SESSION_TTL", "720h"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid FMS_SESSION_TTL: %w", err)
+	}
+	cfg.SessionTTL = ttl
+
+	mem, err := getuint("FMS_ARGON2_MEMORY_KIB", 65536)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Argon2MemoryKiB = uint32(mem)
+
+	iter, err := getuint("FMS_ARGON2_ITERATIONS", 3)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Argon2Iterations = uint32(iter)
+
+	par, err := getuint("FMS_ARGON2_PARALLELISM", 2)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Argon2Parallelism = uint8(par)
+
+	pwMin, err := getuint("FMS_PASSWORD_MIN_LENGTH", 10)
+	if err != nil {
+		return nil, err
+	}
+	cfg.PasswordMinLength = int(pwMin)
+
+	cfg.FirstUserIsOperator = getbool("FMS_FIRST_USER_IS_OPERATOR", true)
+
 	var missing []string
 	if cfg.MasterKey == "" {
 		if cfg.Env == EnvProduction {
@@ -103,4 +143,28 @@ func getenv(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func getuint(key string, def uint64) (uint64, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.ParseUint(v, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s: %w", key, err)
+	}
+	return n, nil
+}
+
+func getbool(key string, def bool) bool {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return def
+	}
+	return b
 }

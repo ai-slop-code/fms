@@ -11,6 +11,11 @@ backend/data/
 *.out
 coverage.*
 
+# e2e (Playwright artifacts; node_modules is a transient symlink to frontend's)
+e2e/node_modules
+e2e/test-results/
+e2e/playwright-report/
+
 # Personal transaction sample data — never commit
 specs/trx_samples/
 

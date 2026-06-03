@@ -1,0 +1,6 @@
+DROP INDEX IF EXISTS idx_audit_created;
+DROP TABLE IF EXISTS audit_log;
+DROP INDEX IF EXISTS idx_sessions_user;
+DROP TABLE IF EXISTS sessions;
+DROP TABLE IF EXISTS devices;
+DROP TABLE IF EXISTS users;

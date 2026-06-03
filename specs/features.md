@@ -22,8 +22,8 @@ When implementing a new feature:
 | --- | --- | --- |
 | Architecture foundation | [Architecture.md](./Architecture.md) | |
 | Application skeleton | [01-app-skeleton.md](./01-app-skeleton.md) | ✅ |
-| Authentication & multi-tenancy | [02-auth-and-tenancy.md](./02-auth-and-tenancy.md) | |
-| Sync substrate (op-log) | [03-sync-substrate.md](./03-sync-substrate.md) | |
-| Frontend shell (PWA) | [04-frontend-shell.md](./04-frontend-shell.md) | |
-| Products & transaction ledger | [05-products-and-ledger.md](./05-products-and-ledger.md) | |
+| Authentication & multi-tenancy | [02-auth-and-tenancy.md](./02-auth-and-tenancy.md) | ✅ |
+| Sync substrate (op-log) | [03-sync-substrate.md](./03-sync-substrate.md) | ✅ |
+| Frontend shell (PWA) | [04-frontend-shell.md](./04-frontend-shell.md) | ✅ |
+| Products & transaction ledger | [05-products-and-ledger.md](./05-products-and-ledger.md) | ✅ |
 | Loans & mortgages | [06-loans-and-mortgages.md](./06-loans-and-mortgages.md) | |

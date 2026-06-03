@@ -1,0 +1,15 @@
+# Build output
+/bin/
+backend/bin/
+
+# Runtime data (control.db, tenant DBs, working dirs)
+/data/
+backend/data/
+
+# Go
+*.test
+*.out
+coverage.*
+
+# OS / editor
+.DS_Store

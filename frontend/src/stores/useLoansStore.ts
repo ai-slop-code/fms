@@ -190,6 +190,7 @@ export const useLoansStore = defineStore('loans', () => {
     await db.transactions.put({
       uuid: entity_uuid,
       fee_cents: 0,
+      source: 'manual',
       deleted: 0,
       updated_at: new Date().toISOString(),
       ...payload,

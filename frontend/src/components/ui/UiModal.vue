@@ -1,12 +1,17 @@
 <script setup lang="ts">
-defineProps<{ title?: string }>()
+const props = defineProps<{ title?: string; wide?: boolean }>()
 const open = defineModel<boolean>('open', { default: false })
 </script>
 
 <template>
   <Teleport to="body">
     <div v-if="open" class="ui-modal" @click.self="open = false">
-      <div class="ui-modal__panel" role="dialog" aria-modal="true">
+      <div
+        class="ui-modal__panel"
+        :class="{ 'ui-modal__panel--wide': props.wide }"
+        role="dialog"
+        aria-modal="true"
+      >
         <header class="ui-modal__header">
           <h2 class="ui-modal__title">{{ title }}</h2>
           <button class="ui-modal__close" aria-label="Close" @click="open = false">&times;</button>
@@ -41,6 +46,10 @@ const open = defineModel<boolean>('open', { default: false })
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md);
+}
+
+.ui-modal__panel--wide {
+  max-width: 960px;
 }
 
 .ui-modal__header {

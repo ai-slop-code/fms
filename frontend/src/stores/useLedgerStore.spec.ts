@@ -18,6 +18,7 @@ function tx(overrides: Partial<TransactionRow>): TransactionRow {
     currency: 'EUR',
     status: 'posted',
     fee_cents: 0,
+    source: 'manual',
     deleted: 0,
     updated_at: '2024-06-01T00:00:00Z',
     ...overrides,

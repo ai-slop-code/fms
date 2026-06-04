@@ -45,7 +45,7 @@ export async function api<T>(
   config: ApiConfig = {},
 ): Promise<T> {
   const headers = new Headers(opts.headers)
-  if (opts.body !== undefined && !headers.has('Content-Type')) {
+  if (opts.body !== undefined && !(opts.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
   headers.set('Accept', 'application/json')

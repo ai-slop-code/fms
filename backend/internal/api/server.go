@@ -14,6 +14,7 @@ import (
 	"github.com/lubosbabjak/fms/backend/internal/control"
 	opsync "github.com/lubosbabjak/fms/backend/internal/sync"
 	"github.com/lubosbabjak/fms/backend/internal/tenant"
+	"github.com/lubosbabjak/fms/backend/internal/tximport"
 	"github.com/lubosbabjak/fms/backend/web"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -30,6 +31,7 @@ type Server struct {
 	Tenants   *tenant.Manager
 	Auth      *auth.Service
 	Sync      *opsync.Registry
+	TxImports *tximport.Service
 
 	ready atomic.Bool
 }
@@ -65,6 +67,14 @@ func (s *Server) Routes() http.Handler {
 		mux.HandleFunc("GET /api/reference/banks", s.requireSession(s.referenceBanks))
 
 		mux.HandleFunc("GET /api/loans/{product_uuid}/schedule", s.requireSession(s.getLoanSchedule))
+
+		if s.TxImports != nil {
+			mux.HandleFunc("POST /api/imports/transactions", s.requireSession(s.previewTransactionImport))
+			mux.HandleFunc("GET /api/imports/transactions/history", s.requireSession(s.listTransactionImports))
+			mux.HandleFunc("GET /api/imports/transactions/{run_uuid}", s.requireSession(s.getTransactionImport))
+			mux.HandleFunc("POST /api/imports/transactions/{run_uuid}/commit", s.requireSession(s.commitTransactionImport))
+			mux.HandleFunc("POST /api/imports/transactions/{run_uuid}/discard", s.requireSession(s.discardTransactionImport))
+		}
 	}
 
 	// Unknown /api/ routes return a JSON envelope; real API routes registered by

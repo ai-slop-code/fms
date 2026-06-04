@@ -49,6 +49,7 @@ export interface TransactionRow {
   uuid: string
   product_uuid: string
   booked_at: string
+  value_date?: string | null
   direction: TxDirection
   amount_cents: number
   currency: string
@@ -58,8 +59,13 @@ export interface TransactionRow {
   description?: string | null
   fee_cents: number
   balance_cents?: number | null
+  bank_category?: string | null
+  bank_tx_type?: string | null
   category_uuid?: string | null
   transfer_group_uuid?: string | null
+  external_ref?: string | null
+  dedup_hash?: string | null
+  source: 'manual' | 'import'
   // Loan payment split (06-loans-and-mortgages §5.3); only set on loan/mortgage
   // products.
   loan_principal_cents?: number | null
@@ -140,6 +146,27 @@ export class FmsDatabase extends Dexie {
       loan_refix_periods: 'uuid, product_uuid, from_date, deleted',
       banks: 'code',
     })
+    // v4 keeps the same indexes but backfills imported transaction metadata.
+    this.version(4)
+      .stores({
+        outbox: '++localId, op_id, entity_kind, entity_uuid, state',
+        meta: 'key',
+        products: 'uuid, kind, bank_code, deleted',
+        transactions: 'uuid, product_uuid, booked_at, status, deleted, [product_uuid+booked_at]',
+        loan_terms: 'uuid, product_uuid, deleted',
+        loan_refix_periods: 'uuid, product_uuid, from_date, deleted',
+        banks: 'code',
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table('transactions')
+          .toCollection()
+          .modify((row: TransactionRow & { source?: TransactionRow['source'] }) => {
+            if (!row.source) {
+              row.source = 'manual'
+            }
+          })
+      })
   }
 }
 

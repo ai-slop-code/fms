@@ -14,6 +14,9 @@ boot if a required secret is missing.
 | `FMS_OTEL_EXPORTER_OTLP_ENDPOINT` | no | _empty_ | When empty, telemetry is a no-op. |
 | `FMS_OTEL_SERVICE_NAME` | no | `fms` | Resource attribute. |
 | `FMS_IDLE_TIMEOUT` | no | `15m` | Session/tenant idle close (consumed in 02). |
+| `FMS_IMPORT_MAX_UPLOAD_BYTES` | no | `10485760` | Max upload size in bytes for one transaction import file. |
+| `FMS_IMPORT_FILE_RETENTION` | no | `168h` | Retention for encrypted uploaded import files before purge. |
+| `FMS_IMPORT_HISTORY_RETENTION` | no | `4320h` | Retention for import-run metadata/history; must be >= file retention. |
 | `FMS_SESSION_TTL` | no | `720h` | Absolute session expiry. |
 | `FMS_ARGON2_MEMORY_KIB` | no | `65536` | Argon2id memory cost (KiB). |
 | `FMS_ARGON2_ITERATIONS` | no | `3` | Argon2id time cost. |
@@ -40,6 +43,11 @@ nginx site config are added by later deployment work.
   `*.db.enc` tenant files are inert encrypted blobs — back them up as plain
   files, but flush (log out) any open tenant first so its working copy is
   re-encrypted.
+- **Import retention.** Uploaded transaction files are stored encrypted under
+  the tenant data tree and purged after `FMS_IMPORT_FILE_RETENTION` (default 7
+  days). Import preview/history metadata survives longer, until
+  `FMS_IMPORT_HISTORY_RETENTION` (default 180 days), so support can still trace
+  prior import decisions after the raw file is gone.
 - **Argon2id tuning.** Raise `FMS_ARGON2_MEMORY_KIB`/`FMS_ARGON2_ITERATIONS` for
   stronger hashing on capable hosts; existing hashes embed their own parameters,
   so changes apply to new/changed passwords without breaking old ones.

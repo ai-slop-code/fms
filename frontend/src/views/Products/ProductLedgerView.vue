@@ -7,6 +7,7 @@ import { useLedgerStore } from '@/stores/useLedgerStore'
 import { computeCreditCardSummary } from '@/composables/useCreditCardSummary'
 import type { TransactionRow } from '@/db/db'
 import TransactionFormModal from './TransactionFormModal.vue'
+import TransactionImportModal from './TransactionImportModal.vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiCard from '@/components/ui/UiCard.vue'
@@ -24,6 +25,7 @@ const uuid = computed(() => String(route.params.uuid))
 const product = computed(() => products.getProduct(uuid.value))
 
 const showForm = ref(false)
+const showImport = ref(false)
 const editing = ref<TransactionRow | null>(null)
 
 const directionFilterOptions = [
@@ -84,6 +86,10 @@ function onAdd(): void {
   showForm.value = true
 }
 
+function onImport(): void {
+  showImport.value = true
+}
+
 function onEdit(t: TransactionRow): void {
   editing.value = t
   showForm.value = true
@@ -101,7 +107,10 @@ async function onDelete(t: TransactionRow): Promise<void> {
         <h1 class="ledger__title">{{ product.name }}</h1>
         <span class="ledger__bank">{{ product.bank_code }} · {{ product.currency }}</span>
       </div>
-      <UiButton variant="primary" @click="onAdd">Add transaction</UiButton>
+      <div class="ledger__head-actions">
+        <UiButton variant="ghost" @click="onImport">Import file</UiButton>
+        <UiButton variant="primary" @click="onAdd">Add transaction</UiButton>
+      </div>
     </header>
 
     <UiCard v-if="cardSummary" title="Credit card">
@@ -163,6 +172,7 @@ async function onDelete(t: TransactionRow): Promise<void> {
             <div class="ledger__details">
               <span>{{ t.counterparty || '—' }}</span>
               <span v-if="t.description" class="ledger__desc">{{ t.description }}</span>
+              <span v-if="t.source === 'import'" class="ledger__desc">Imported</span>
             </div>
           </td>
           <td class="ledger__num">
@@ -192,6 +202,7 @@ async function onDelete(t: TransactionRow): Promise<void> {
     </table>
 
     <TransactionFormModal v-model:open="showForm" :product="product" :transaction="editing" />
+    <TransactionImportModal v-model:open="showImport" :product="product" />
   </div>
   <UiEmptyState v-else title="Product not found" message="This product may have been removed." />
 </template>
@@ -207,6 +218,11 @@ async function onDelete(t: TransactionRow): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.ledger__head-actions {
+  display: flex;
+  gap: var(--space-2);
 }
 
 .ledger__title {

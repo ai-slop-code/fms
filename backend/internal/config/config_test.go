@@ -29,6 +29,15 @@ func TestLoad(t *testing.T) {
 				if c.IdleTimeout != 15*time.Minute {
 					t.Fatalf("idle timeout: got %v want %v", c.IdleTimeout, 15*time.Minute)
 				}
+				if c.ImportMaxUploadBytes != 10485760 {
+					t.Fatalf("import max upload bytes: got %v want %v", c.ImportMaxUploadBytes, int64(10485760))
+				}
+				if c.ImportFileRetention != 168*time.Hour {
+					t.Fatalf("import file retention: got %v want %v", c.ImportFileRetention, 168*time.Hour)
+				}
+				if c.ImportHistoryRetention != 4320*time.Hour {
+					t.Fatalf("import history retention: got %v want %v", c.ImportHistoryRetention, 4320*time.Hour)
+				}
 				if !c.MasterKeyIsDevDefault || c.MasterKey == "" {
 					t.Fatalf("dev master key: got default=%v key=%q want default key", c.MasterKeyIsDevDefault, c.MasterKey)
 				}
@@ -78,6 +87,21 @@ func TestLoad(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:    "invalid import max upload bytes",
+			env:     map[string]string{"FMS_IMPORT_MAX_UPLOAD_BYTES": "0"},
+			wantErr: []string{"invalid FMS_IMPORT_MAX_UPLOAD_BYTES"},
+		},
+		{
+			name:    "invalid import file retention",
+			env:     map[string]string{"FMS_IMPORT_FILE_RETENTION": "0h"},
+			wantErr: []string{"invalid FMS_IMPORT_FILE_RETENTION"},
+		},
+		{
+			name:    "history retention must cover file retention",
+			env:     map[string]string{"FMS_IMPORT_FILE_RETENTION": "48h", "FMS_IMPORT_HISTORY_RETENTION": "24h"},
+			wantErr: []string{"invalid FMS_IMPORT_HISTORY_RETENTION"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -85,7 +109,9 @@ func TestLoad(t *testing.T) {
 			for _, k := range []string{
 				"FMS_ENV", "FMS_HTTP_ADDR", "FMS_DATA_DIR", "FMS_MASTER_KEY",
 				"FMS_LOG_LEVEL", "FMS_OTEL_EXPORTER_OTLP_ENDPOINT",
-				"FMS_OTEL_SERVICE_NAME", "FMS_IDLE_TIMEOUT",
+					"FMS_OTEL_SERVICE_NAME", "FMS_IDLE_TIMEOUT",
+					"FMS_IMPORT_MAX_UPLOAD_BYTES", "FMS_IMPORT_FILE_RETENTION",
+					"FMS_IMPORT_HISTORY_RETENTION",
 			} {
 				t.Setenv(k, "")
 			}

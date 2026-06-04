@@ -29,6 +29,9 @@ type Config struct {
 	OTLPEndpoint    string
 	OTelServiceName string
 	IdleTimeout     time.Duration
+	ImportMaxUploadBytes int64
+	ImportFileRetention  time.Duration
+	ImportHistoryRetention time.Duration
 
 	SessionTTL          time.Duration
 	Argon2MemoryKiB     uint32
@@ -74,6 +77,36 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("invalid FMS_IDLE_TIMEOUT: %w", err)
 	}
 	cfg.IdleTimeout = idle
+
+	uploadBytes, err := getuint("FMS_IMPORT_MAX_UPLOAD_BYTES", 10485760)
+	if err != nil {
+		return nil, err
+	}
+	if uploadBytes == 0 {
+		return nil, fmt.Errorf("invalid FMS_IMPORT_MAX_UPLOAD_BYTES: must be greater than 0")
+	}
+	cfg.ImportMaxUploadBytes = int64(uploadBytes)
+
+	fileRetention, err := time.ParseDuration(getenv("FMS_IMPORT_FILE_RETENTION", "168h"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid FMS_IMPORT_FILE_RETENTION: %w", err)
+	}
+	if fileRetention <= 0 {
+		return nil, fmt.Errorf("invalid FMS_IMPORT_FILE_RETENTION: must be greater than 0")
+	}
+	cfg.ImportFileRetention = fileRetention
+
+	historyRetention, err := time.ParseDuration(getenv("FMS_IMPORT_HISTORY_RETENTION", "4320h"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid FMS_IMPORT_HISTORY_RETENTION: %w", err)
+	}
+	if historyRetention <= 0 {
+		return nil, fmt.Errorf("invalid FMS_IMPORT_HISTORY_RETENTION: must be greater than 0")
+	}
+	if historyRetention < fileRetention {
+		return nil, fmt.Errorf("invalid FMS_IMPORT_HISTORY_RETENTION: must be greater than or equal to FMS_IMPORT_FILE_RETENTION")
+	}
+	cfg.ImportHistoryRetention = historyRetention
 
 	ttl, err := time.ParseDuration(getenv("FMS_SESSION_TTL", "720h"))
 	if err != nil {

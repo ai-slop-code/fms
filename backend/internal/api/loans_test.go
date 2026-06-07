@@ -115,8 +115,9 @@ func TestGetLoanSchedule(t *testing.T) {
 		t.Fatalf("schedule: got %d (%s)", rr.Code, rr.Body.String())
 	}
 	var resp struct {
-		Summary loan.Summary       `json:"summary"`
-		Rows    []loan.ScheduleRow `json:"rows"`
+		Summary       loan.Summary         `json:"summary"`
+		Rows          []loan.ScheduleRow   `json:"rows"`
+		RefixOverview []loan.RefixOverview `json:"refix_overview"`
 	}
 	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode schedule: %v", err)
@@ -133,6 +134,18 @@ func TestGetLoanSchedule(t *testing.T) {
 	// Average rate sits between the two refix rates.
 	if resp.Summary.AverageRateBps < 300 || resp.Summary.AverageRateBps > 600 {
 		t.Fatalf("average rate = %d, want within [300,600]", resp.Summary.AverageRateBps)
+	}
+	if resp.Summary.OriginalPrincipalCents != 12000000 {
+		t.Fatalf("original principal = %d, want 12000000", resp.Summary.OriginalPrincipalCents)
+	}
+	if resp.Summary.NextInstallmentDate == nil {
+		t.Fatalf("expected next installment date")
+	}
+	if resp.Summary.CurrentRefixEndDate == nil {
+		t.Fatalf("expected current refix end date")
+	}
+	if len(resp.RefixOverview) != 2 {
+		t.Fatalf("refix overview length = %d, want 2", len(resp.RefixOverview))
 	}
 }
 

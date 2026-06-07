@@ -19,14 +19,18 @@ const refixInput: RefixInput = {
 
 const sampleSchedule: LoanSchedule = {
   summary: {
+    original_principal_cents: 12000000,
     monthly_payment_cents: 63265,
     payoff_date: '2046-01-15',
     total_interest_cents: 5000000,
     current_outstanding_cents: 9000000,
     current_rate_bps: 300,
     average_rate_bps: 450,
+    next_installment_date: '2026-02-15',
+    current_refix_end_date: '2031-01-01',
   },
   rows: [],
+  refix_overview: [],
 }
 
 describe('useLoansStore', () => {

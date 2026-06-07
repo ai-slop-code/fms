@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { liveQuery, type Subscription } from 'dexie'
 import { useRouter } from 'vue-router'
 import { useProductsStore } from '@/stores/useProductsStore'
+import { useLoansStore } from '@/stores/useLoansStore'
 import { db, type ProductRow, type TransactionRow } from '@/db/db'
 import { computeProductBalance } from '@/composables/useProductBalance'
 import { computeCreditCardSummary } from '@/composables/useCreditCardSummary'
@@ -15,8 +16,10 @@ import UiEmptyState from '@/components/ui/UiEmptyState.vue'
 import UiMoney from '@/components/ui/UiMoney.vue'
 
 const store = useProductsStore()
+const loansStore = useLoansStore()
 const router = useRouter()
 const { currentAccounts, creditCards, loans, mortgages } = storeToRefs(store)
+const { schedules } = storeToRefs(loansStore)
 
 const showForm = ref(false)
 const txByProduct = ref<Map<string, TransactionRow[]>>(new Map())
@@ -24,6 +27,7 @@ let txSub: Subscription | null = null
 
 onMounted(async () => {
   store.start()
+  loansStore.start()
   await store.loadBanks()
   txSub = liveQuery(() => db.transactions.where('deleted').equals(0).toArray()).subscribe(
     (rows) => {
@@ -61,12 +65,31 @@ const hasProducts = computed(
 
 const debtProducts = computed(() => [...loans.value, ...mortgages.value])
 
+watch(
+  debtProducts,
+  (items) => {
+    for (const product of items) {
+      void loansStore.loadSchedule(product.uuid)
+    }
+  },
+  { immediate: true },
+)
+
 function open(uuid: string): void {
   void router.push(`/products/${uuid}`)
 }
 
 function openLoan(uuid: string): void {
   void router.push(`/loans/${uuid}`)
+}
+
+function debtSummary(uuid: string) {
+  return schedules.value[uuid]?.schedule.summary
+}
+
+function fmtDate(value?: string | null): string {
+  if (!value) return '—'
+  return value.slice(0, 10)
 }
 </script>
 
@@ -119,6 +142,30 @@ function openLoan(uuid: string): void {
             <span class="products__bank">{{ p.bank_code }}</span>
             <UiBadge variant="neutral">{{ p.kind === 'mortgage' ? 'Mortgage' : 'Loan' }}</UiBadge>
           </button>
+          <div class="products__debt-summary">
+            <div class="products__debt-row">
+              <span>Total principal</span>
+              <UiMoney
+                :amount-cents="debtSummary(p.uuid)?.original_principal_cents ?? 0"
+                :currency="p.currency"
+              />
+            </div>
+            <div class="products__debt-row">
+              <span>Outstanding</span>
+              <UiMoney
+                :amount-cents="debtSummary(p.uuid)?.current_outstanding_cents ?? 0"
+                :currency="p.currency"
+              />
+            </div>
+            <div class="products__debt-row">
+              <span>Rate valid until</span>
+              <strong>{{ fmtDate(debtSummary(p.uuid)?.current_refix_end_date) }}</strong>
+            </div>
+            <div class="products__debt-row">
+              <span>Next installment</span>
+              <strong>{{ fmtDate(debtSummary(p.uuid)?.next_installment_date) }}</strong>
+            </div>
+          </div>
         </UiCard>
       </div>
     </section>
@@ -180,5 +227,21 @@ function openLoan(uuid: string): void {
   align-items: center;
   justify-content: space-between;
   margin-top: var(--space-3);
+}
+
+.products__debt-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.products__debt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
 </style>

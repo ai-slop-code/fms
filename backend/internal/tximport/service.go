@@ -48,7 +48,7 @@ type PreviewResult struct {
 	Run       ImportRun      `json:"run"`
 	Detector  DetectorResult `json:"detector"`
 	Summary   PreviewSummary `json:"summary"`
-	SampleRows []ImportRunRow `json:"sample_rows"`
+	Rows      []ImportRunRow  `json:"rows"`
 }
 
 // RunPage contains a paginated import run view.
@@ -62,6 +62,15 @@ type RunPage struct {
 // CommitResult is the final outcome of a commit attempt.
 type CommitResult struct {
 	Run ImportRun `json:"run"`
+}
+
+type EditRowInput struct {
+	BookedAt     *string `json:"booked_at"`
+	Direction    *string `json:"direction"`
+	AmountCents  *int64  `json:"amount_cents"`
+	Counterparty *string `json:"counterparty"`
+	Description  *string `json:"description"`
+	BankTxType   *string `json:"bank_tx_type"`
 }
 
 // Service orchestrates transaction import preview, commit and history.
@@ -193,6 +202,8 @@ func (s *Service) Preview(ctx context.Context, h *tenant.Handle, in PreviewInput
 		Confidence:          nonEmpty(detector.Confidence, "none"),
 		Status:              "preview",
 		TotalRows:           len(rows),
+		ResolvedRows:        len(rows) - rejectedRows,
+		PendingRows:         rejectedRows,
 		ImportRows:          importRows,
 		DuplicateRows:       duplicateRows,
 		RejectedRows:        rejectedRows,
@@ -223,7 +234,7 @@ func (s *Service) Preview(ctx context.Context, h *tenant.Handle, in PreviewInput
 		Run:       stored,
 		Detector:  detector,
 		Summary:   PreviewSummary{TotalRows: stored.TotalRows, ImportRows: stored.ImportRows, DuplicateRows: stored.DuplicateRows, RejectedRows: stored.RejectedRows, WarningCount: stored.WarningCount},
-		SampleRows: rows[:minInt(len(rows), 25)],
+		Rows:      rows,
 	}, nil
 }
 
@@ -249,6 +260,128 @@ func (s *Service) GetRun(ctx context.Context, h *tenant.Handle, runUUID string, 
 	return RunPage{Run: run, Rows: rows, Page: page, PageSize: pageSize}, nil
 }
 
+// EditRow updates one staged row, reclassifies it and refreshes run counts.
+func (s *Service) EditRow(ctx context.Context, h *tenant.Handle, runUUID string, rowIndex int, in EditRowInput) (RunPage, error) {
+	if err := s.CleanupExpired(ctx, h); err != nil {
+		return RunPage{}, err
+	}
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return RunPage{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	run, err := loadRun(ctx, tx, runUUID)
+	if err != nil {
+		return RunPage{}, err
+	}
+	if run.Status != "preview" && run.Status != "partial" {
+		return RunPage{}, &ValidationError{Message: "only preview or partial runs can be edited"}
+	}
+	row, err := loadRunRowTx(ctx, tx, runUUID, rowIndex)
+	if err != nil {
+		return RunPage{}, err
+	}
+	if row.TransactionUUID != nil {
+		return RunPage{}, &ValidationError{Message: "already imported rows cannot be edited"}
+	}
+	product, err := store.NewStore(h.DB).GetProduct(ctx, run.ProductUUID)
+	if err != nil {
+		return RunPage{}, err
+	}
+	original, err := parseOriginalRow(row)
+	if err != nil {
+		return RunPage{}, err
+	}
+	normalized, err := applyEdit(rowToNormalizedRow(row), run.DetectedFormatKey, run.ProductUUID, in)
+	if err != nil {
+		return RunPage{}, &ValidationError{Message: err.Error()}
+	}
+	refreshed := normalizedToRunRow(normalized, row.Decision, row.DecisionReason)
+	refreshed.RowIndex = row.RowIndex
+	refreshed.ParseWarnings = append([]string(nil), row.ParseWarnings...)
+	refreshed.OriginalRowJSON = row.OriginalRowJSON
+	refreshed.TransactionUUID = nil
+	refreshed.EditedFields = diffEditedFields(original, normalized)
+	now := time.Now().UTC().Format(time.RFC3339)
+	if len(refreshed.EditedFields) > 0 {
+		refreshed.EditedAt = &now
+	} else {
+		refreshed.EditedAt = nil
+	}
+	refreshed.ValidatedAt = &now
+	existingHashes, err := loadExistingDedupHashes(ctx, tx, run.ProductUUID)
+	if err != nil {
+		return RunPage{}, err
+	}
+	decision, reason := classifyRow(normalized, product.Currency, false, existingHashes)
+	refreshed.Decision = decision
+	refreshed.DecisionReason = reason
+	if err := updateRowTx(ctx, tx, runUUID, refreshed); err != nil {
+		return RunPage{}, err
+	}
+	if err := refreshRunCountsTx(ctx, tx, runUUID); err != nil {
+		return RunPage{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return RunPage{}, err
+	}
+	return s.GetRun(ctx, h, runUUID, 1, 100000)
+}
+
+// ResetRow restores one staged row to the parser-produced values.
+func (s *Service) ResetRow(ctx context.Context, h *tenant.Handle, runUUID string, rowIndex int) (RunPage, error) {
+	if err := s.CleanupExpired(ctx, h); err != nil {
+		return RunPage{}, err
+	}
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return RunPage{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	run, err := loadRun(ctx, tx, runUUID)
+	if err != nil {
+		return RunPage{}, err
+	}
+	if run.Status != "preview" && run.Status != "partial" {
+		return RunPage{}, &ValidationError{Message: "only preview or partial runs can be edited"}
+	}
+	row, err := loadRunRowTx(ctx, tx, runUUID, rowIndex)
+	if err != nil {
+		return RunPage{}, err
+	}
+	if row.TransactionUUID != nil {
+		return RunPage{}, &ValidationError{Message: "already imported rows cannot be reset"}
+	}
+	original, err := parseOriginalRow(row)
+	if err != nil {
+		return RunPage{}, err
+	}
+	product, err := store.NewStore(h.DB).GetProduct(ctx, run.ProductUUID)
+	if err != nil {
+		return RunPage{}, err
+	}
+	existingHashes, err := loadExistingDedupHashes(ctx, tx, run.ProductUUID)
+	if err != nil {
+		return RunPage{}, err
+	}
+	decision, reason := classifyRow(original, product.Currency, false, existingHashes)
+	refreshed := normalizedToRunRow(original, decision, reason)
+	refreshed.OriginalRowJSON = row.OriginalRowJSON
+	refreshed.ParseWarnings = append([]string(nil), original.ParseWarnings...)
+	now := time.Now().UTC().Format(time.RFC3339)
+	refreshed.ValidatedAt = &now
+	if err := updateRowTx(ctx, tx, runUUID, refreshed); err != nil {
+		return RunPage{}, err
+	}
+	if err := refreshRunCountsTx(ctx, tx, runUUID); err != nil {
+		return RunPage{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return RunPage{}, err
+	}
+	return s.GetRun(ctx, h, runUUID, 1, 100000)
+}
+
 // ListHistory returns prior non-purged transaction import runs.
 func (s *Service) ListHistory(ctx context.Context, h *tenant.Handle, productUUID string, limit int) ([]ImportRun, error) {
 	if err := s.CleanupExpired(ctx, h); err != nil {
@@ -271,8 +404,8 @@ func (s *Service) Commit(ctx context.Context, h *tenant.Handle, runUUID string) 
 	if err != nil {
 		return CommitResult{}, err
 	}
-	if run.Status != "preview" {
-		return CommitResult{}, &ValidationError{Message: "only preview runs can be committed"}
+	if run.Status != "preview" && run.Status != "partial" {
+		return CommitResult{}, &ValidationError{Message: "only preview or partial runs can be committed"}
 	}
 	if run.DetectorStatus != "matched" || run.Confidence != "high" {
 		return CommitResult{}, &ValidationError{Message: "commit is blocked until detector confidence is high"}
@@ -287,15 +420,14 @@ func (s *Service) Commit(ctx context.Context, h *tenant.Handle, runUUID string) 
 	}
 	committedAt := time.Now().UTC().Format(time.RFC3339)
 	importedRows := 0
-	duplicateRows := 0
-	rejectedRows := 0
 	for _, row := range rows {
+		if row.TransactionUUID != nil {
+			continue
+		}
 		switch row.Decision {
 		case "reject":
-			rejectedRows++
 			continue
 		case "duplicate":
-			duplicateRows++
 			continue
 		}
 		if row.DedupHash != nil {
@@ -304,7 +436,6 @@ func (s *Service) Commit(ctx context.Context, h *tenant.Handle, runUUID string) 
 				if err := updateRowDecisionTx(ctx, tx, runUUID, row.RowIndex, "duplicate", &reason, nil); err != nil {
 					return CommitResult{}, err
 				}
-				duplicateRows++
 				continue
 			}
 		}
@@ -332,7 +463,6 @@ func (s *Service) Commit(ctx context.Context, h *tenant.Handle, runUUID string) 
 				if err := updateRowDecisionTx(ctx, tx, runUUID, row.RowIndex, "reject", &rejection.Reason, nil); err != nil {
 					return CommitResult{}, err
 				}
-				rejectedRows++
 				continue
 			}
 			return CommitResult{}, err
@@ -352,7 +482,21 @@ func (s *Service) Commit(ctx context.Context, h *tenant.Handle, runUUID string) 
 			existingHashes[*row.DedupHash] = struct{}{}
 		}
 	}
-	if err := updateRunCommittedTx(ctx, tx, runUUID, importedRows, duplicateRows, rejectedRows, committedAt); err != nil {
+	if importedRows == 0 {
+		return CommitResult{}, &ValidationError{Message: "at least one row must be importable before commit"}
+	}
+	if err := refreshRunCountsTx(ctx, tx, runUUID); err != nil {
+		return CommitResult{}, err
+	}
+	refreshed, err := loadRun(ctx, tx, runUUID)
+	if err != nil {
+		return CommitResult{}, err
+	}
+	status := "committed"
+	if refreshed.PendingRows > 0 {
+		status = "partial"
+	}
+	if err := updateRunCommittedTx(ctx, tx, runUUID, status, &committedAt); err != nil {
 		return CommitResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -492,6 +636,8 @@ func normalizedToRunRow(row NormalizedRow, decision string, reason *string) Impo
 	currency := row.Currency
 	status := row.Status
 	fee := row.FeeCents
+	validatedAt := time.Now().UTC().Format(time.RFC3339)
+	originalJSON, _ := json.Marshal(row)
 	var sourceFingerprint *string
 	if row.SourceFingerprint != "" {
 		sourceFingerprint = &row.SourceFingerprint
@@ -522,7 +668,131 @@ func normalizedToRunRow(row NormalizedRow, decision string, reason *string) Impo
 		Decision:          decision,
 		DecisionReason:    reason,
 		ParseWarnings:     row.ParseWarnings,
+		ValidatedAt:       &validatedAt,
+		OriginalRowJSON:   string(originalJSON),
 	}
+}
+
+func parseOriginalRow(row ImportRunRow) (NormalizedRow, error) {
+	var out NormalizedRow
+	if strings.TrimSpace(row.OriginalRowJSON) == "" {
+		return out, errors.New("missing original row payload")
+	}
+	if err := json.Unmarshal([]byte(row.OriginalRowJSON), &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+func rowToNormalizedRow(row ImportRunRow) NormalizedRow {
+	return NormalizedRow{
+		RowIndex:          row.RowIndex,
+		BookedAt:          stringPtrValue(row.BookedAt),
+		ValueDate:         row.ValueDate,
+		Direction:         stringPtrValue(row.Direction),
+		AmountCents:       int64PtrValue(row.AmountCents),
+		Currency:          stringPtrValue(row.Currency),
+		Status:            stringPtrValue(row.Status),
+		Counterparty:      row.Counterparty,
+		CounterpartyIBAN:  row.CounterpartyIBAN,
+		Description:       row.Description,
+		FeeCents:          int64PtrValue(row.FeeCents),
+		BalanceCents:      row.BalanceCents,
+		BankCategory:      row.BankCategory,
+		BankTxType:        row.BankTxType,
+		ExternalRef:       row.ExternalRef,
+		SourceFingerprint: stringPtrValue(row.SourceFingerprint),
+		DedupHash:         stringPtrValue(row.DedupHash),
+		DedupStrength:     row.DedupStrength,
+		ParseWarnings:     append([]string(nil), row.ParseWarnings...),
+	}
+}
+
+func applyEdit(row NormalizedRow, formatKey, productUUID string, in EditRowInput) (NormalizedRow, error) {
+	if in.BookedAt != nil {
+		bookedAt, err := parseISODateTimeUTC(*in.BookedAt)
+		if err != nil || bookedAt == "" {
+			return row, errors.New("booked_at must be a valid date")
+		}
+		row.BookedAt = bookedAt
+	}
+	if in.Direction != nil {
+		direction := strings.ToLower(strings.TrimSpace(*in.Direction))
+		if direction != "in" && direction != "out" {
+			return row, errors.New("direction must be in or out")
+		}
+		row.Direction = direction
+	}
+	if in.AmountCents != nil {
+		if *in.AmountCents <= 0 {
+			return row, errors.New("amount_cents must be greater than 0")
+		}
+		row.AmountCents = *in.AmountCents
+	}
+	if in.Counterparty != nil {
+		row.Counterparty = cleanOptionalString(*in.Counterparty)
+	}
+	if in.Description != nil {
+		row.Description = cleanOptionalString(*in.Description)
+	}
+	if in.BankTxType != nil {
+		row.BankTxType = cleanOptionalString(*in.BankTxType)
+	}
+	row.SourceFingerprint = computeFingerprint(formatKey, row)
+	row.DedupHash, row.DedupStrength = computeStrongDedup(productUUID, row)
+	return row, nil
+}
+
+func diffEditedFields(original, current NormalizedRow) map[string]any {
+	fields := map[string]any{}
+	if original.BookedAt != current.BookedAt {
+		fields["booked_at"] = current.BookedAt
+	}
+	if original.Direction != current.Direction {
+		fields["direction"] = current.Direction
+	}
+	if original.AmountCents != current.AmountCents {
+		fields["amount_cents"] = current.AmountCents
+	}
+	if stringValue(original.Counterparty) != stringValue(current.Counterparty) {
+		fields["counterparty"] = stringValue(current.Counterparty)
+	}
+	if stringValue(original.Description) != stringValue(current.Description) {
+		fields["description"] = stringValue(current.Description)
+	}
+	if stringValue(original.BankTxType) != stringValue(current.BankTxType) {
+		fields["bank_tx_type"] = stringValue(current.BankTxType)
+	}
+	return fields
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func stringPtrValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func int64PtrValue(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func cleanOptionalString(value string) *string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 func buildTransactionPayload(productUUID string, row ImportRunRow) (map[string]any, error) {

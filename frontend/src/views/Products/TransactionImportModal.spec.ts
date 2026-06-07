@@ -8,7 +8,9 @@ const {
   discardTransactionImport,
   getTransactionImport,
   listTransactionImports,
+  patchTransactionImportRow,
   previewTransactionImport,
+  resetTransactionImportRow,
   runOnce,
   toastSuccess,
   toastInfo,
@@ -17,7 +19,9 @@ const {
   discardTransactionImport: vi.fn(),
   getTransactionImport: vi.fn(),
   listTransactionImports: vi.fn(),
+  patchTransactionImportRow: vi.fn(),
   previewTransactionImport: vi.fn(),
+  resetTransactionImportRow: vi.fn(),
   runOnce: vi.fn(),
   toastSuccess: vi.fn(),
   toastInfo: vi.fn(),
@@ -28,7 +32,9 @@ vi.mock('@/api/imports', () => ({
   discardTransactionImport,
   getTransactionImport,
   listTransactionImports,
+  patchTransactionImportRow,
   previewTransactionImport,
+  resetTransactionImportRow,
 }))
 
 vi.mock('@/sync/engine', () => ({ runOnce }))
@@ -77,6 +83,18 @@ const stubs = {
     template:
       '<button :disabled="disabled || loading" @click="$emit(\'click\', $event)"><slot /></button>',
   },
+  UiInput: {
+    props: ['modelValue', 'label', 'type'],
+    emits: ['update:modelValue'],
+    template:
+      '<label><span>{{ label }}</span><input :type="type" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" /></label>',
+  },
+  UiSelect: {
+    props: ['modelValue', 'label', 'options'],
+    emits: ['update:modelValue'],
+    template:
+      '<label><span>{{ label }}</span><select :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="opt in options" :key="opt.value" :value="opt.value">{{ opt.label }}</option></select></label>',
+  },
   UiTable: {
     props: ['columns'],
     template: '<table><tbody><slot /></tbody></table>',
@@ -119,6 +137,8 @@ function makeRun(overrides: Partial<ImportRun> = {}): ImportRun {
     confidence: 'high',
     status: 'preview',
     total_rows: 1,
+    resolved_rows: 1,
+    pending_rows: 0,
     import_rows: 1,
     duplicate_rows: 0,
     rejected_rows: 0,
@@ -133,7 +153,7 @@ function makeRun(overrides: Partial<ImportRun> = {}): ImportRun {
 }
 
 function makePreview(overrides: Partial<ImportPreview> = {}): ImportPreview {
-  const sampleRows = overrides.sample_rows ?? [makeRow()]
+  const previewRows = overrides.rows ?? [makeRow()]
   const run = overrides.run ?? makeRun()
   return {
     run,
@@ -152,7 +172,7 @@ function makePreview(overrides: Partial<ImportPreview> = {}): ImportPreview {
       rejected_rows: run.rejected_rows,
       warning_count: run.warning_count,
     },
-    sample_rows: sampleRows,
+    rows: previewRows,
   }
 }
 
@@ -180,7 +200,9 @@ describe('TransactionImportModal', () => {
     discardTransactionImport.mockReset()
     getTransactionImport.mockReset()
     listTransactionImports.mockReset()
+    patchTransactionImportRow.mockReset()
     previewTransactionImport.mockReset()
+    resetTransactionImportRow.mockReset()
     runOnce.mockReset()
     toastSuccess.mockReset()
     toastInfo.mockReset()
@@ -230,6 +252,12 @@ describe('TransactionImportModal', () => {
   it('commits a high-confidence preview and closes the modal', async () => {
     previewTransactionImport.mockResolvedValue(makePreview())
     commitTransactionImport.mockResolvedValue({ run: makeRun({ status: 'committed' }) })
+    getTransactionImport.mockResolvedValue({
+      run: makeRun({ status: 'committed' }),
+      rows: [makeRow({ transaction_uuid: 'tx-1' })],
+      page: 1,
+      page_size: 100000,
+    })
     listTransactionImports.mockResolvedValueOnce([]).mockResolvedValueOnce([makeRun()])
 
     const wrapper = mount(TransactionImportModal, {
@@ -252,6 +280,86 @@ describe('TransactionImportModal', () => {
     expect(runOnce).toHaveBeenCalledOnce()
     expect(toastSuccess).toHaveBeenCalledWith('Transactions imported.')
     expect(wrapper.emitted('update:open')).toEqual([[false]])
+  })
+
+  it('defaults to needs-review rows and saves staged row edits', async () => {
+    previewTransactionImport.mockResolvedValue(
+      makePreview({
+        run: makeRun({ total_rows: 2, resolved_rows: 1, pending_rows: 1, import_rows: 1, rejected_rows: 1 }),
+        rows: [
+          makeRow({ row_index: 1, decision: 'reject', decision_reason: 'amount missing' }),
+          makeRow({ row_index: 2 }),
+        ],
+      }),
+    )
+    patchTransactionImportRow.mockResolvedValue({
+      run: makeRun({ total_rows: 2, resolved_rows: 2, pending_rows: 0, import_rows: 2, rejected_rows: 0 }),
+      rows: [
+        makeRow({ row_index: 1, edited_at: '2026-01-01T00:00:00Z', edited_fields: { amount_cents: 860 } }),
+        makeRow({ row_index: 2 }),
+      ],
+      page: 1,
+      page_size: 100000,
+    })
+
+    const wrapper = mount(TransactionImportModal, {
+      props: { product, open: false },
+      global: { stubs },
+    })
+    await openModal(wrapper)
+
+    const input = wrapper.get('input[type="file"]')
+    Object.defineProperty(input.element, 'files', {
+      value: [new File(['preview'], 'statement.csv', { type: 'text/csv' })],
+    })
+    await input.trigger('change')
+    await findButton(wrapper, 'Preview import').trigger('click')
+    await flush()
+
+    expect(wrapper.text()).toContain('amount missing')
+    expect(wrapper.text()).not.toContain('row_index: 2')
+
+    await findButton(wrapper, 'Edit').trigger('click')
+    const amountInput = wrapper.findAll('input').find((item) => item.attributes('type') === 'number')
+    await amountInput?.setValue('8.60')
+    await findButton(wrapper, 'Save row').trigger('click')
+    await flush()
+
+    expect(patchTransactionImportRow).toHaveBeenCalledWith('run-1', 1, expect.objectContaining({ amount_cents: 860 }))
+    expect(wrapper.text()).toContain('edited')
+  })
+
+  it('reopens partial runs from history and resets edited rows', async () => {
+    listTransactionImports.mockResolvedValue([
+      makeRun({ uuid: 'run-2', status: 'partial', pending_rows: 1, resolved_rows: 0, import_rows: 0, rejected_rows: 1 }),
+    ])
+    getTransactionImport.mockResolvedValue({
+      run: makeRun({ uuid: 'run-2', status: 'partial', pending_rows: 1, resolved_rows: 0, import_rows: 0, rejected_rows: 1 }),
+      rows: [makeRow({ row_index: 4, decision: 'reject', edited_at: '2026-01-01T00:00:00Z' })],
+      page: 1,
+      page_size: 100000,
+    })
+    resetTransactionImportRow.mockResolvedValue({
+      run: makeRun({ uuid: 'run-2', status: 'partial', pending_rows: 1, resolved_rows: 0, import_rows: 0, rejected_rows: 1 }),
+      rows: [makeRow({ row_index: 4, decision: 'reject' })],
+      page: 1,
+      page_size: 100000,
+    })
+
+    const wrapper = mount(TransactionImportModal, {
+      props: { product, open: false },
+      global: { stubs },
+    })
+    await openModal(wrapper)
+    await wrapper.get('.import-modal__history-row').trigger('click')
+    await flush()
+
+    expect(wrapper.text()).toContain('partial')
+    expect(wrapper.text()).toContain('edited')
+    await findButton(wrapper, 'Reset').trigger('click')
+    await flush()
+
+    expect(resetTransactionImportRow).toHaveBeenCalledWith('run-2', 4)
   })
 
   it('discards an existing preview and clears the staged rows', async () => {

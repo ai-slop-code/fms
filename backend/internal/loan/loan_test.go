@@ -47,6 +47,12 @@ func TestAnnuityKnownReference(t *testing.T) {
 	if sum.AverageRateBps != 450 {
 		t.Fatalf("average rate = %d, want 450", sum.AverageRateBps)
 	}
+	if sum.OriginalPrincipalCents != 10_000_000 {
+		t.Fatalf("original principal = %d, want 10000000", sum.OriginalPrincipalCents)
+	}
+	if sum.NextInstallmentDate == nil || !sum.NextInstallmentDate.Equal(rows[0].Date) {
+		t.Fatalf("next installment date = %v, want %v", sum.NextInstallmentDate, rows[0].Date)
+	}
 }
 
 // TestLinearSchedule verifies the linear method: a fixed principal share and a
@@ -209,5 +215,50 @@ func TestCurrentFiguresAsOf(t *testing.T) {
 	}
 	if sum.CurrentRateBps != 500 {
 		t.Fatalf("current rate = %d, want 500", sum.CurrentRateBps)
+	}
+	var next time.Time
+	for _, row := range rows {
+		if row.Date.After(date("2026-06-15")) {
+			next = row.Date
+			break
+		}
+	}
+	if sum.NextInstallmentDate == nil || !sum.NextInstallmentDate.Equal(next) {
+		t.Fatalf("next installment date = %v, want %v", sum.NextInstallmentDate, next)
+	}
+}
+
+func TestBuildRefixOverview(t *testing.T) {
+	rows, _, err := loan.BuildSchedule(loan.Inputs{
+		PrincipalCents: 12_000_000,
+		TermMonths:     240,
+		StartDate:      date("2026-01-01"),
+		Method:         loan.Annuity,
+		Rates: []loan.RatePeriod{
+			{From: date("2026-01-01"), To: date("2029-01-01"), AnnualRateBps: 300},
+			{From: date("2029-01-01"), To: date("2032-01-01"), AnnualRateBps: 450},
+		},
+		AsOf: date("2029-06-15"),
+	})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	overview := loan.BuildRefixOverview(
+		[]loan.RatePeriod{{From: date("2026-01-01"), To: date("2029-01-01"), AnnualRateBps: 300}, {From: date("2029-01-01"), To: date("2032-01-01"), AnnualRateBps: 450}},
+		rows,
+		[]loan.ActualPayment{{Date: date("2026-02-15"), PrincipalCents: 30_000, InterestCents: 20_000}, {Date: date("2029-03-15"), PrincipalCents: 45_000, InterestCents: 12_000}},
+		date("2029-06-15"),
+	)
+	if len(overview) != 2 {
+		t.Fatalf("overview length = %d, want 2", len(overview))
+	}
+	if overview[0].MonthsInEffect == 0 || overview[0].ScheduledPaymentCents == 0 {
+		t.Fatalf("unexpected first overview %+v", overview[0])
+	}
+	if overview[0].ActualPrincipalCents != 30_000 || overview[0].ActualInterestCents != 20_000 {
+		t.Fatalf("unexpected first actuals %+v", overview[0])
+	}
+	if overview[1].ActualPrincipalCents != 45_000 || overview[1].ActualInterestCents != 12_000 {
+		t.Fatalf("unexpected second actuals %+v", overview[1])
 	}
 }

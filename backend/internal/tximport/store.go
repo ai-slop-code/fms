@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ErrNotFound reports a missing import run.
@@ -28,6 +29,8 @@ type ImportRun struct {
 	Confidence          string   `json:"confidence"`
 	Status              string   `json:"status"`
 	TotalRows           int      `json:"total_rows"`
+	ResolvedRows        int      `json:"resolved_rows"`
+	PendingRows         int      `json:"pending_rows"`
 	ImportRows          int      `json:"import_rows"`
 	DuplicateRows       int      `json:"duplicate_rows"`
 	RejectedRows        int      `json:"rejected_rows"`
@@ -65,7 +68,11 @@ type ImportRunRow struct {
 	Decision          string   `json:"decision"`
 	DecisionReason    *string  `json:"decision_reason,omitempty"`
 	ParseWarnings     []string `json:"parse_warnings"`
+	EditedFields      map[string]any `json:"edited_fields,omitempty"`
+	EditedAt          *string  `json:"edited_at,omitempty"`
+	ValidatedAt       *string  `json:"validated_at,omitempty"`
 	TransactionUUID   *string  `json:"transaction_uuid,omitempty"`
+	OriginalRowJSON   string   `json:"-"`
 }
 
 type queryer interface {
@@ -86,13 +93,14 @@ func insertPreviewTx(ctx context.Context, tx *sql.Tx, run ImportRun, rows []Impo
 		`INSERT INTO import_runs (
 		   uuid, product_uuid, file_name, file_ext, mime_type, file_sha256,
 		   detected_format_key, detected_bank_code, detected_product_kind,
-		   detector_status, confidence, status, total_rows, import_rows,
-		   duplicate_rows, rejected_rows, warning_count, warnings_json,
+		   detector_status, confidence, status, total_rows, resolved_rows,
+		   pending_rows, import_rows, duplicate_rows, rejected_rows, warning_count, warnings_json,
 		   stored_file_path, file_purge_at, history_purge_at
-		 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
 		run.UUID, run.ProductUUID, run.FileName, nullString(run.FileExt), nullString(run.MimeType), run.FileSHA256,
 		nullString(run.DetectedFormatKey), nullString(run.DetectedBankCode), nullString(run.DetectedProductKind),
-		run.DetectorStatus, run.Confidence, run.Status, run.TotalRows, run.ImportRows,
+		run.DetectorStatus, run.Confidence, run.Status, run.TotalRows, run.ResolvedRows,
+		run.PendingRows, run.ImportRows,
 		run.DuplicateRows, run.RejectedRows, run.WarningCount, string(warningsJSON), nullString(run.StoredFilePath),
 		run.FilePurgeAt, run.HistoryPurgeAt,
 	)
@@ -110,12 +118,12 @@ func insertPreviewTx(ctx context.Context, tx *sql.Tx, run ImportRun, rows []Impo
 			   currency, status, counterparty, counterparty_iban, description,
 			   fee_cents, balance_cents, bank_category, bank_tx_type, external_ref,
 			   source_fingerprint, dedup_hash, dedup_strength, decision, decision_reason,
-			   parse_warnings_json, transaction_uuid
-			 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			   parse_warnings_json, original_row_json, edited_fields_json, edited_at, validated_at, transaction_uuid
+			 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
 			run.UUID, row.RowIndex, ptrString(row.BookedAt), ptrString(row.ValueDate), ptrString(row.Direction), ptrInt64(row.AmountCents),
 			ptrString(row.Currency), ptrString(row.Status), ptrString(row.Counterparty), ptrString(row.CounterpartyIBAN), ptrString(row.Description),
 			ptrInt64(row.FeeCents), ptrInt64(row.BalanceCents), ptrString(row.BankCategory), ptrString(row.BankTxType), ptrString(row.ExternalRef),
-			ptrString(row.SourceFingerprint), ptrString(row.DedupHash), row.DedupStrength, row.Decision, ptrString(row.DecisionReason), string(rowWarningsJSON), ptrString(row.TransactionUUID),
+			ptrString(row.SourceFingerprint), ptrString(row.DedupHash), row.DedupStrength, row.Decision, ptrString(row.DecisionReason), string(rowWarningsJSON), row.OriginalRowJSON, jsonObject(row.EditedFields), ptrString(row.EditedAt), ptrString(row.ValidatedAt), ptrString(row.TransactionUUID),
 		)
 		if err != nil {
 			return fmt.Errorf("insert import row %d: %w", row.RowIndex, err)
@@ -128,7 +136,8 @@ func loadRun(ctx context.Context, q queryer, runUUID string) (ImportRun, error) 
 	row := q.QueryRowContext(ctx,
 		`SELECT uuid, product_uuid, file_name, file_ext, mime_type, file_sha256,
 		        detected_format_key, detected_bank_code, detected_product_kind,
-		        detector_status, confidence, status, total_rows, import_rows,
+		        detector_status, confidence, status, total_rows, resolved_rows,
+		        pending_rows, import_rows,
 		        duplicate_rows, rejected_rows, warning_count, warnings_json,
 		        stored_file_path, file_purge_at, file_purged_at, history_purge_at,
 		        uploaded_at, committed_at, updated_at
@@ -139,7 +148,8 @@ func loadRun(ctx context.Context, q queryer, runUUID string) (ImportRun, error) 
 func listHistoryRuns(ctx context.Context, db *sql.DB, productUUID string, limit int) ([]ImportRun, error) {
 	q := `SELECT uuid, product_uuid, file_name, file_ext, mime_type, file_sha256,
 	             detected_format_key, detected_bank_code, detected_product_kind,
-	             detector_status, confidence, status, total_rows, import_rows,
+	             detector_status, confidence, status, total_rows, resolved_rows,
+	             pending_rows, import_rows,
 	             duplicate_rows, rejected_rows, warning_count, warnings_json,
 	             stored_file_path, file_purge_at, file_purged_at, history_purge_at,
 	             uploaded_at, committed_at, updated_at
@@ -183,7 +193,8 @@ func loadRunRows(ctx context.Context, q queryer, runUUID string, page, pageSize 
 		        status, counterparty, counterparty_iban, description, fee_cents,
 		        balance_cents, bank_category, bank_tx_type, external_ref,
 		        source_fingerprint, dedup_hash, dedup_strength, decision,
-		        decision_reason, parse_warnings_json, transaction_uuid
+		        decision_reason, parse_warnings_json, original_row_json, edited_fields_json,
+		        edited_at, validated_at, transaction_uuid
 		 FROM import_run_rows WHERE run_uuid = ? ORDER BY row_index LIMIT ? OFFSET ?`,
 		runUUID, pageSize, offset,
 	)
@@ -206,10 +217,24 @@ func loadAllRunRowsTx(ctx context.Context, tx *sql.Tx, runUUID string) ([]Import
 	return loadRunRows(ctx, tx, runUUID, 1, 100000)
 }
 
+func loadRunRowTx(ctx context.Context, tx *sql.Tx, runUUID string, rowIndex int) (ImportRunRow, error) {
+	row := tx.QueryRowContext(ctx,
+		`SELECT row_index, booked_at, value_date, direction, amount_cents, currency,
+		        status, counterparty, counterparty_iban, description, fee_cents,
+		        balance_cents, bank_category, bank_tx_type, external_ref,
+		        source_fingerprint, dedup_hash, dedup_strength, decision,
+		        decision_reason, parse_warnings_json, original_row_json, edited_fields_json,
+		        edited_at, validated_at, transaction_uuid
+		 FROM import_run_rows WHERE run_uuid = ? AND row_index = ?`,
+		runUUID, rowIndex,
+	)
+	return scanRunRow(row)
+}
+
 func findCommittedFile(ctx context.Context, q queryer, productUUID, sha string) (bool, error) {
 	var count int
 	if err := q.QueryRowContext(ctx,
-		`SELECT COUNT(1) FROM import_runs WHERE product_uuid = ? AND file_sha256 = ? AND status = 'committed'`,
+		`SELECT COUNT(1) FROM import_runs WHERE product_uuid = ? AND file_sha256 = ? AND status IN ('committed', 'partial')`,
 		productUUID, sha,
 	).Scan(&count); err != nil {
 		return false, err
@@ -247,13 +272,62 @@ func updateRowDecisionTx(ctx context.Context, tx *sql.Tx, runUUID string, rowInd
 	return err
 }
 
-func updateRunCommittedTx(ctx context.Context, tx *sql.Tx, runUUID string, importedRows, duplicateRows, rejectedRows int, committedAt string) error {
+func updateRowTx(ctx context.Context, tx *sql.Tx, runUUID string, row ImportRunRow) error {
+	_, err := tx.ExecContext(ctx,
+		`UPDATE import_run_rows
+		 SET booked_at = ?, value_date = ?, direction = ?, amount_cents = ?, currency = ?, status = ?,
+		     counterparty = ?, counterparty_iban = ?, description = ?, fee_cents = ?, balance_cents = ?,
+		     bank_category = ?, bank_tx_type = ?, external_ref = ?, source_fingerprint = ?, dedup_hash = ?,
+		     dedup_strength = ?, decision = ?, decision_reason = ?, parse_warnings_json = ?,
+		     edited_fields_json = ?, edited_at = ?, validated_at = ?, transaction_uuid = ?
+		 WHERE run_uuid = ? AND row_index = ?`,
+		ptrString(row.BookedAt), ptrString(row.ValueDate), ptrString(row.Direction), ptrInt64(row.AmountCents), ptrString(row.Currency), ptrString(row.Status),
+		ptrString(row.Counterparty), ptrString(row.CounterpartyIBAN), ptrString(row.Description), ptrInt64(row.FeeCents), ptrInt64(row.BalanceCents),
+		ptrString(row.BankCategory), ptrString(row.BankTxType), ptrString(row.ExternalRef), ptrString(row.SourceFingerprint), ptrString(row.DedupHash),
+		row.DedupStrength, row.Decision, ptrString(row.DecisionReason), jsonArray(row.ParseWarnings), jsonObject(row.EditedFields), ptrString(row.EditedAt), ptrString(row.ValidatedAt), ptrString(row.TransactionUUID),
+		runUUID, row.RowIndex,
+	)
+	return err
+}
+
+
+func updateRunCommittedTx(ctx context.Context, tx *sql.Tx, runUUID string, status string, committedAt *string) error {
+	committedValue := any(nil)
+	updatedAt := time.Now().UTC().Format(time.RFC3339)
+	if committedAt != nil {
+		committedValue = *committedAt
+		updatedAt = *committedAt
+	}
 	_, err := tx.ExecContext(ctx,
 		`UPDATE import_runs
-		 SET status = 'committed', import_rows = ?, duplicate_rows = ?, rejected_rows = ?,
-		     committed_at = ?, updated_at = ?
+		 SET status = ?, committed_at = COALESCE(committed_at, ?), updated_at = ?
 		 WHERE uuid = ?`,
-		importedRows, duplicateRows, rejectedRows, committedAt, committedAt, runUUID,
+		status, committedValue, updatedAt, runUUID,
+	)
+	return err
+}
+
+func refreshRunCountsTx(ctx context.Context, tx *sql.Tx, runUUID string) error {
+	_, err := tx.ExecContext(ctx,
+		`UPDATE import_runs
+		 SET import_rows = (
+		       SELECT COUNT(1) FROM import_run_rows WHERE run_uuid = import_runs.uuid AND decision = 'import' AND transaction_uuid IS NULL
+		     ),
+		     duplicate_rows = (
+		       SELECT COUNT(1) FROM import_run_rows WHERE run_uuid = import_runs.uuid AND decision = 'duplicate'
+		     ),
+		     rejected_rows = (
+		       SELECT COUNT(1) FROM import_run_rows WHERE run_uuid = import_runs.uuid AND decision = 'reject'
+		     ),
+		     pending_rows = (
+		       SELECT COUNT(1) FROM import_run_rows WHERE run_uuid = import_runs.uuid AND decision = 'reject'
+		     ),
+		     resolved_rows = total_rows - (
+		       SELECT COUNT(1) FROM import_run_rows WHERE run_uuid = import_runs.uuid AND decision = 'reject'
+		     ),
+		     updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')
+		 WHERE uuid = ?`,
+		runUUID,
 	)
 	return err
 }
@@ -273,7 +347,8 @@ func scanRun(s scanner) (ImportRun, error) {
 	err := s.Scan(
 		&run.UUID, &run.ProductUUID, &run.FileName, &fileExt, &mimeType, &run.FileSHA256,
 		&detectedFormat, &detectedBank, &detectedKind,
-		&run.DetectorStatus, &run.Confidence, &run.Status, &run.TotalRows, &run.ImportRows,
+		&run.DetectorStatus, &run.Confidence, &run.Status, &run.TotalRows, &run.ResolvedRows,
+		&run.PendingRows, &run.ImportRows,
 		&run.DuplicateRows, &run.RejectedRows, &run.WarningCount, &warningsJSON,
 		&storedFilePath, &run.FilePurgeAt, &filePurgedAt, &run.HistoryPurgeAt,
 		&run.UploadedAt, &committedAt, &run.UpdatedAt,
@@ -310,13 +385,14 @@ func scanRunRow(s scanner) (ImportRunRow, error) {
 	var counterparty, counterpartyIBAN, description sql.NullString
 	var feeCents, balanceCents sql.NullInt64
 	var bankCategory, bankTxType, externalRef, sourceFingerprint, dedupHash, decisionReason, transactionUUID sql.NullString
-	var warningsJSON string
+	var warningsJSON, originalJSON, editedFieldsJSON string
+	var editedAt, validatedAt sql.NullString
 	err := s.Scan(
 		&row.RowIndex, &bookedAt, &valueDate, &direction, &amountCents, &currency,
 		&status, &counterparty, &counterpartyIBAN, &description, &feeCents,
 		&balanceCents, &bankCategory, &bankTxType, &externalRef,
 		&sourceFingerprint, &dedupHash, &row.DedupStrength, &row.Decision,
-		&decisionReason, &warningsJSON, &transactionUUID,
+		&decisionReason, &warningsJSON, &originalJSON, &editedFieldsJSON, &editedAt, &validatedAt, &transactionUUID,
 	)
 	if err != nil {
 		return ImportRunRow{}, err
@@ -347,6 +423,14 @@ func scanRunRow(s scanner) (ImportRunRow, error) {
 	row.SourceFingerprint = nullStringPtr(sourceFingerprint)
 	row.DedupHash = nullStringPtr(dedupHash)
 	row.DecisionReason = nullStringPtr(decisionReason)
+	row.OriginalRowJSON = originalJSON
+	if editedFieldsJSON != "" && editedFieldsJSON != "{}" {
+		if err := json.Unmarshal([]byte(editedFieldsJSON), &row.EditedFields); err != nil {
+			return ImportRunRow{}, err
+		}
+	}
+	row.EditedAt = nullStringPtr(editedAt)
+	row.ValidatedAt = nullStringPtr(validatedAt)
 	row.TransactionUUID = nullStringPtr(transactionUUID)
 	if warningsJSON != "" {
 		if err := json.Unmarshal([]byte(warningsJSON), &row.ParseWarnings); err != nil {
@@ -363,6 +447,26 @@ func nullString(value string) any {
 	}
 	return value
 }
+
+func jsonArray(values []string) string {
+	raw, _ := json.Marshal(values)
+	if len(raw) == 0 {
+		return "[]"
+	}
+	return string(raw)
+}
+
+func jsonObject(values map[string]any) string {
+	if len(values) == 0 {
+		return "{}"
+	}
+	raw, _ := json.Marshal(values)
+	if len(raw) == 0 {
+		return "{}"
+	}
+	return string(raw)
+}
+
 
 func ptrString(value *string) any {
 	if value == nil || strings.TrimSpace(*value) == "" {

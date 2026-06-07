@@ -158,4 +158,11 @@ func TestTransactionLoanFields(t *testing.T) {
 	if len(extras) != 1 || extras[0].UUID != "extra1" {
 		t.Fatalf("unexpected extras %+v", extras)
 	}
+	payments, err := store.NewStore(db).ListLoanPayments(ctx, "loan1")
+	if err != nil {
+		t.Fatalf("list loan payments: %v", err)
+	}
+	if len(payments) != 2 {
+		t.Fatalf("expected 2 loan payments, got %d", len(payments))
+	}
 }

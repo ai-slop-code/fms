@@ -25,6 +25,7 @@ import (
 	opsync "github.com/lubosbabjak/fms/backend/internal/sync"
 	"github.com/lubosbabjak/fms/backend/internal/telemetry"
 	"github.com/lubosbabjak/fms/backend/internal/tenant"
+	"github.com/lubosbabjak/fms/backend/internal/tximport"
 
 	controlmigrate "github.com/lubosbabjak/fms/backend/internal/migrate/control"
 
@@ -110,6 +111,7 @@ func run() error {
 	srv.Tenants = tenants
 	srv.Auth = authSvc
 	srv.Sync = opsync.NewRegistry()
+	srv.TxImports = tximport.NewService(cfg.DataDir, cfg.ImportMaxUploadBytes, cfg.ImportFileRetention, cfg.ImportHistoryRetention)
 	srv.Sync.Register(store.ProductApplier{})
 	srv.Sync.Register(store.TransactionApplier{})
 	srv.Sync.Register(store.LoanTermApplier{})

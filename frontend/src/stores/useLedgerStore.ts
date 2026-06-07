@@ -88,6 +88,7 @@ export const useLedgerStore = defineStore('ledger', () => {
       uuid: entity_uuid,
       deleted: 0,
       updated_at: new Date().toISOString(),
+      source: 'manual',
       ...input,
     }
     await db.transactions.put(row)

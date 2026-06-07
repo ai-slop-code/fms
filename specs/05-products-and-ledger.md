@@ -89,9 +89,8 @@ INSERT INTO banks(code,name,country) VALUES
   ('vub','VÚB banka','SK');
 ```
 
-> Note: VÚB is seeded but **no sample export exists yet**, so the import
-> spec (task #2) will not implement a VÚB parser until a sample is
-> provided.
+> Note: VÚB is seeded and the import spec now includes a sample-backed VÚB
+> current-account parser based on the `.xls` export in `specs/trx_samples/`.
 
 ### 3.2 Products
 
@@ -139,7 +138,7 @@ CREATE TABLE transactions (
   category_uuid       TEXT,                            -- reserved for task #3 (no FK yet)
   transfer_group_uuid TEXT,                            -- reserved for task #5 (Sankey)
   external_ref        TEXT,                            -- bank reference (reserved; import)
-  dedup_hash          TEXT,                            -- reserved; import idempotency
+  dedup_hash          TEXT,                            -- nullable strong import dedup token
   source              TEXT NOT NULL DEFAULT 'manual',  -- 'manual' | 'import'
   deleted             INTEGER NOT NULL DEFAULT 0,      -- tombstone
   created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
@@ -147,7 +146,9 @@ CREATE TABLE transactions (
 );
 CREATE INDEX idx_tx_product_date ON transactions(product_uuid, booked_at) WHERE deleted = 0;
 CREATE INDEX idx_tx_status ON transactions(status) WHERE deleted = 0;
-CREATE INDEX idx_tx_dedup ON transactions(product_uuid, dedup_hash);
+CREATE UNIQUE INDEX idx_tx_dedup_active
+  ON transactions(product_uuid, dedup_hash)
+  WHERE dedup_hash IS NOT NULL AND deleted = 0;
 ```
 
 Conventions: money in integer cents; timestamps RFC3339 UTC; booleans 0/1;
@@ -159,7 +160,9 @@ Revolut (`Type`, `Started`/`Completed Date`, `Fee`, `Balance`), SLSP
 (`Typ transakcie`, `Kategória`, `IBAN partnera`, `Referenčné číslo`,
 VS/SS/KS symbols), and VUB (`TRANSACTION TYPE`). `bank_tx_type` is the one
 extra field present in **all three** exports and is the primary transfer /
-category hint for tasks #3/#5.
+category hint for tasks #3/#5. `dedup_hash` stays nullable and is only filled
+when the later import feature has high-confidence row identity; weak matches
+must not be auto-suppressed by storing a guessed dedup token.
 
 > Import-format note (handled by task #2, not here): the three banks differ
 > wildly — **Revolut** is UTF-8 CSV with `.` decimals and a running

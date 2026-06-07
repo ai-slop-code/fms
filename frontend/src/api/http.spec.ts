@@ -49,4 +49,15 @@ describe('api()', () => {
     await expect(api('/auth/me')).rejects.toBeInstanceOf(ApiRequestError)
     expect(handler).toHaveBeenCalledOnce()
   })
+
+  it('does not force a json content type for FormData uploads', async () => {
+    const fetchMock = mockFetch(200, {})
+    vi.stubGlobal('fetch', fetchMock)
+    const formData = new FormData()
+    formData.append('product_uuid', 'p1')
+    await api('/imports/transactions', { method: 'POST', body: formData })
+    const call = vi.mocked(fetchMock).mock.calls[0]?.[1] as RequestInit
+    const headers = new Headers(call.headers)
+    expect(headers.get('Content-Type')).toBeNull()
+  })
 })

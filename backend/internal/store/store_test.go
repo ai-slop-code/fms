@@ -239,6 +239,64 @@ func TestTransactionApplierCreateAndRejections(t *testing.T) {
 	}
 }
 
+func TestTransactionApplierPreservesImportedFields(t *testing.T) {
+	db := newTenantDB(t)
+	reg := newRegistry()
+	ctx := context.Background()
+
+	mustAccept(t, push(t, db, reg, op("product", "p1", opsync.OpCreate, currentProduct())))
+	mustAccept(t, push(t, db, reg, op("transaction", "imp1", opsync.OpCreate, map[string]any{
+		"product_uuid": "p1",
+		"booked_at": "2026-01-01T10:00:00Z",
+		"value_date": "2026-01-02T10:00:00Z",
+		"direction": "out",
+		"amount_cents": 2500,
+		"currency": "EUR",
+		"status": "posted",
+		"counterparty": "Utility Company",
+		"description": "Imported statement row",
+		"fee_cents": 15,
+		"balance_cents": 100000,
+		"bank_category": "Bills",
+		"bank_tx_type": "SEPA",
+		"external_ref": "RF123",
+		"dedup_hash": "hash-1",
+		"source": "import",
+	})))
+
+	got, err := store.NewStore(db).GetTransaction(ctx, "imp1")
+	if err != nil {
+		t.Fatalf("get imported transaction: %v", err)
+	}
+	if got.Source != "import" {
+		t.Fatalf("source: got %q want import", got.Source)
+	}
+	if !got.ValueDate.Valid || got.ValueDate.String != "2026-01-02T10:00:00Z" {
+		t.Fatalf("value_date: %+v", got.ValueDate)
+	}
+	if !got.BankCategory.Valid || got.BankCategory.String != "Bills" {
+		t.Fatalf("bank_category: %+v", got.BankCategory)
+	}
+	if !got.BankTxType.Valid || got.BankTxType.String != "SEPA" {
+		t.Fatalf("bank_tx_type: %+v", got.BankTxType)
+	}
+	if !got.ExternalRef.Valid || got.ExternalRef.String != "RF123" {
+		t.Fatalf("external_ref: %+v", got.ExternalRef)
+	}
+	if !got.DedupHash.Valid || got.DedupHash.String != "hash-1" {
+		t.Fatalf("dedup_hash: %+v", got.DedupHash)
+	}
+
+	mustReject(t, push(t, db, reg, op("transaction", "bad-import", opsync.OpCreate, map[string]any{
+		"product_uuid": "p1",
+		"booked_at": "2026-01-01T10:00:00Z",
+		"direction": "out",
+		"amount_cents": 100,
+		"currency": "EUR",
+		"source": "other",
+	})))
+}
+
 func TestTransactionApplierUpdateTombstone(t *testing.T) {
 	db := newTenantDB(t)
 	reg := newRegistry()

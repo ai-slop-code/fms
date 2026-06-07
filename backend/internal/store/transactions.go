@@ -15,6 +15,7 @@ type Transaction struct {
 	UUID              string         `json:"uuid"`
 	ProductUUID       string         `json:"product_uuid"`
 	BookedAt          string         `json:"booked_at"`
+	ValueDate         sql.NullString `json:"-"`
 	Direction         string         `json:"direction"`
 	AmountCents       int64          `json:"amount_cents"`
 	Currency          string         `json:"currency"`
@@ -24,8 +25,12 @@ type Transaction struct {
 	Description       sql.NullString `json:"-"`
 	FeeCents          int64          `json:"fee_cents"`
 	BalanceCents      sql.NullInt64  `json:"-"`
+	BankCategory      sql.NullString `json:"-"`
+	BankTxType        sql.NullString `json:"-"`
 	CategoryUUID      sql.NullString `json:"-"`
 	TransferGroupUUID sql.NullString `json:"-"`
+	ExternalRef       sql.NullString `json:"-"`
+	DedupHash         sql.NullString `json:"-"`
 	Source            string         `json:"source"`
 	Deleted           bool           `json:"deleted"`
 	CreatedAt         string         `json:"created_at"`
@@ -47,6 +52,7 @@ func (TransactionApplier) Kind() string { return "transaction" }
 type txPayload struct {
 	ProductUUID       *string `json:"product_uuid"`
 	BookedAt          *string `json:"booked_at"`
+	ValueDate         *string `json:"value_date"`
 	Direction         *string `json:"direction"`
 	AmountCents       *int64  `json:"amount_cents"`
 	Currency          *string `json:"currency"`
@@ -56,8 +62,13 @@ type txPayload struct {
 	Description       *string `json:"description"`
 	FeeCents          *int64  `json:"fee_cents"`
 	BalanceCents      *int64  `json:"balance_cents"`
+	BankCategory      *string `json:"bank_category"`
+	BankTxType        *string `json:"bank_tx_type"`
 	CategoryUUID      *string `json:"category_uuid"`
 	TransferGroupUUID *string `json:"transfer_group_uuid"`
+	ExternalRef       *string `json:"external_ref"`
+	DedupHash         *string `json:"dedup_hash"`
+	Source            *string `json:"source"`
 	// Loan payment split (06-loans-and-mortgages §5.3); only valid on a
 	// loan/mortgage product.
 	LoanPrincipalCents *int64  `json:"loan_principal_cents"`
@@ -132,21 +143,34 @@ func applyTxCreate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPay
 	if !validRFC3339(bookedAt) {
 		return opsync.Reject("booked_at must be an RFC3339 timestamp")
 	}
+	if p.ValueDate != nil && *p.ValueDate != "" && !validRFC3339(*p.ValueDate) {
+		return opsync.Reject("value_date must be an RFC3339 timestamp")
+	}
+	source := strDeref(p.Source)
+	if source == "" {
+		source = "manual"
+	}
+	if source != "manual" && source != "import" {
+		return opsync.Reject("source must be manual or import")
+	}
 	if err := validateLoanFields(productKind, direction, *p.AmountCents, p); err != nil {
 		return err
 	}
 
 	_, err = ac.Tx.ExecContext(ctx,
 		`INSERT INTO transactions
-		   (uuid, product_uuid, booked_at, direction, amount_cents, currency, status,
+		   (uuid, product_uuid, booked_at, value_date, direction, amount_cents, currency, status,
 		    counterparty, counterparty_iban, description, fee_cents, balance_cents,
-		    category_uuid, transfer_group_uuid, source,
+		    bank_category, bank_tx_type, category_uuid, transfer_group_uuid, external_ref,
+		    dedup_hash, source,
 		    loan_principal_cents, loan_interest_cents, loan_payment_type)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(uuid) DO NOTHING`,
-		uuid, productUUID, bookedAt, direction, *p.AmountCents, currency, status,
+		uuid, productUUID, bookedAt, nullStr(p.ValueDate), direction, *p.AmountCents, currency, status,
 		nullStr(p.Counterparty), nullStr(p.CounterpartyIBAN), nullStr(p.Description),
-		fee, nullInt(p.BalanceCents), nullStr(p.CategoryUUID), nullStr(p.TransferGroupUUID),
+		fee, nullInt(p.BalanceCents), nullStr(p.BankCategory), nullStr(p.BankTxType),
+		nullStr(p.CategoryUUID), nullStr(p.TransferGroupUUID), nullStr(p.ExternalRef),
+		nullStr(p.DedupHash), source,
 		nullInt(p.LoanPrincipalCents), nullInt(p.LoanInterestCents), nullStr(p.LoanPaymentType))
 	return err
 }
@@ -222,6 +246,12 @@ func applyTxUpdate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPay
 	if p.BookedAt != nil && !validRFC3339(*p.BookedAt) {
 		return opsync.Reject("booked_at must be an RFC3339 timestamp")
 	}
+	if p.ValueDate != nil && *p.ValueDate != "" && !validRFC3339(*p.ValueDate) {
+		return opsync.Reject("value_date must be an RFC3339 timestamp")
+	}
+	if p.Source != nil && *p.Source != "manual" && *p.Source != "import" {
+		return opsync.Reject("source must be manual or import")
+	}
 	if p.LoanPaymentType != nil && *p.LoanPaymentType != "scheduled" && *p.LoanPaymentType != "extra" {
 		return opsync.Reject("loan_payment_type must be scheduled or extra")
 	}
@@ -247,6 +277,7 @@ func applyTxUpdate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPay
 		}
 	}
 	addStr("booked_at", p.BookedAt)
+	addStr("value_date", p.ValueDate)
 	addStr("direction", p.Direction)
 	addInt("amount_cents", p.AmountCents)
 	addStr("status", p.Status)
@@ -255,8 +286,13 @@ func applyTxUpdate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPay
 	addStr("description", p.Description)
 	addInt("fee_cents", p.FeeCents)
 	addInt("balance_cents", p.BalanceCents)
+	addStr("bank_category", p.BankCategory)
+	addStr("bank_tx_type", p.BankTxType)
 	addStr("category_uuid", p.CategoryUUID)
 	addStr("transfer_group_uuid", p.TransferGroupUUID)
+	addStr("external_ref", p.ExternalRef)
+	addStr("dedup_hash", p.DedupHash)
+	addStr("source", p.Source)
 	addInt("loan_principal_cents", p.LoanPrincipalCents)
 	addInt("loan_interest_cents", p.LoanInterestCents)
 	addStr("loan_payment_type", p.LoanPaymentType)
@@ -274,9 +310,10 @@ func applyTxUpdate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPay
 // ListTransactions returns a product's non-deleted transactions newest-first,
 // optionally narrowed by filter.
 func (s *Store) ListTransactions(ctx context.Context, productUUID string, f TxFilter) ([]Transaction, error) {
-	q := `SELECT uuid, product_uuid, booked_at, direction, amount_cents, currency, status,
+	q := `SELECT uuid, product_uuid, booked_at, value_date, direction, amount_cents, currency, status,
 	             counterparty, counterparty_iban, description, fee_cents, balance_cents,
-	             category_uuid, transfer_group_uuid, source, deleted, created_at, updated_at
+	             bank_category, bank_tx_type, category_uuid, transfer_group_uuid, external_ref,
+	             dedup_hash, source, deleted, created_at, updated_at
 	      FROM transactions
 	      WHERE product_uuid = ? AND deleted = 0`
 	args := []any{productUUID}
@@ -310,9 +347,10 @@ func (s *Store) ListTransactions(ctx context.Context, productUUID string, f TxFi
 // GetTransaction returns a single transaction by uuid, or ErrNotFound.
 func (s *Store) GetTransaction(ctx context.Context, uuid string) (Transaction, error) {
 	row := s.DB.QueryRowContext(ctx,
-		`SELECT uuid, product_uuid, booked_at, direction, amount_cents, currency, status,
+		`SELECT uuid, product_uuid, booked_at, value_date, direction, amount_cents, currency, status,
 		        counterparty, counterparty_iban, description, fee_cents, balance_cents,
-		        category_uuid, transfer_group_uuid, source, deleted, created_at, updated_at
+		        bank_category, bank_tx_type, category_uuid, transfer_group_uuid, external_ref,
+		        dedup_hash, source, deleted, created_at, updated_at
 		 FROM transactions WHERE uuid = ?`, uuid)
 	t, err := scanTransaction(row)
 	if err == sql.ErrNoRows {
@@ -324,9 +362,10 @@ func (s *Store) GetTransaction(ctx context.Context, uuid string) (Transaction, e
 func scanTransaction(s scanner) (Transaction, error) {
 	var t Transaction
 	var deleted int
-	err := s.Scan(&t.UUID, &t.ProductUUID, &t.BookedAt, &t.Direction, &t.AmountCents,
+	err := s.Scan(&t.UUID, &t.ProductUUID, &t.BookedAt, &t.ValueDate, &t.Direction, &t.AmountCents,
 		&t.Currency, &t.Status, &t.Counterparty, &t.CounterpartyIBAN, &t.Description,
-		&t.FeeCents, &t.BalanceCents, &t.CategoryUUID, &t.TransferGroupUUID, &t.Source,
+		&t.FeeCents, &t.BalanceCents, &t.BankCategory, &t.BankTxType, &t.CategoryUUID,
+		&t.TransferGroupUUID, &t.ExternalRef, &t.DedupHash, &t.Source,
 		&deleted, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return Transaction{}, err

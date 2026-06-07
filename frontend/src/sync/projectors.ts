@@ -76,6 +76,7 @@ async function applyTransactionRemote(op: Op): Promise<void> {
     currency: '',
     status: 'posted',
     fee_cents: 0,
+    source: 'manual',
     deleted: 0,
     updated_at: op.created_at ?? new Date().toISOString(),
   }

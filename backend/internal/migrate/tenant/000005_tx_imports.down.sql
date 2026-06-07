@@ -1,0 +1,9 @@
+DROP INDEX IF EXISTS idx_tx_dedup_active;
+DROP INDEX IF EXISTS idx_import_rows_decision;
+DROP INDEX IF EXISTS idx_import_rows_run;
+DROP TABLE IF EXISTS import_run_rows;
+DROP INDEX IF EXISTS idx_import_runs_committed_file;
+DROP INDEX IF EXISTS idx_import_runs_file_sha;
+DROP INDEX IF EXISTS idx_import_runs_history_purge;
+DROP INDEX IF EXISTS idx_import_runs_product;
+DROP TABLE IF EXISTS import_runs;

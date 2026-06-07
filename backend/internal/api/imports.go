@@ -69,6 +69,48 @@ func (s *Server) getTransactionImport(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, runPage)
 }
 
+func (s *Server) editTransactionImportRow(w http.ResponseWriter, r *http.Request) {
+	h := auth.Tenant(r.Context())
+	if h == nil || s.TxImports == nil {
+		WriteError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	var req tximport.EditRowInput
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	rowIndex, err := strconv.Atoi(r.PathValue("row_index"))
+	if err != nil || rowIndex < 0 {
+		WriteError(w, http.StatusBadRequest, "invalid row index")
+		return
+	}
+	runPage, err := s.TxImports.EditRow(r.Context(), h, r.PathValue("run_uuid"), rowIndex, req)
+	if err != nil {
+		s.writeImportError(w, r, "transaction_import_row_edit", r.PathValue("run_uuid"), err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, runPage)
+}
+
+func (s *Server) resetTransactionImportRow(w http.ResponseWriter, r *http.Request) {
+	h := auth.Tenant(r.Context())
+	if h == nil || s.TxImports == nil {
+		WriteError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	rowIndex, err := strconv.Atoi(r.PathValue("row_index"))
+	if err != nil || rowIndex < 0 {
+		WriteError(w, http.StatusBadRequest, "invalid row index")
+		return
+	}
+	runPage, err := s.TxImports.ResetRow(r.Context(), h, r.PathValue("run_uuid"), rowIndex)
+	if err != nil {
+		s.writeImportError(w, r, "transaction_import_row_reset", r.PathValue("run_uuid"), err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, runPage)
+}
+
 func (s *Server) listTransactionImports(w http.ResponseWriter, r *http.Request) {
 	h := auth.Tenant(r.Context())
 	if h == nil || s.TxImports == nil {
@@ -127,6 +169,8 @@ func (s *Server) writeImportError(w http.ResponseWriter, r *http.Request, action
 		WriteError(w, http.StatusNotFound, "import run not found")
 	case errors.As(err, &validation):
 		WriteError(w, http.StatusBadRequest, validation.Error())
+	case errors.Is(err, sql.ErrNoRows):
+		WriteError(w, http.StatusNotFound, "import row not found")
 	default:
 		s.Log.Error(action+" failed", "error", err)
 		WriteError(w, http.StatusInternalServerError, "internal error")

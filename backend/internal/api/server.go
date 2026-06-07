@@ -72,6 +72,8 @@ func (s *Server) Routes() http.Handler {
 			mux.HandleFunc("POST /api/imports/transactions", s.requireSession(s.previewTransactionImport))
 			mux.HandleFunc("GET /api/imports/transactions/history", s.requireSession(s.listTransactionImports))
 			mux.HandleFunc("GET /api/imports/transactions/{run_uuid}", s.requireSession(s.getTransactionImport))
+			mux.HandleFunc("PATCH /api/imports/transactions/{run_uuid}/rows/{row_index}", s.requireSession(s.editTransactionImportRow))
+			mux.HandleFunc("POST /api/imports/transactions/{run_uuid}/rows/{row_index}/reset", s.requireSession(s.resetTransactionImportRow))
 			mux.HandleFunc("POST /api/imports/transactions/{run_uuid}/commit", s.requireSession(s.commitTransactionImport))
 			mux.HandleFunc("POST /api/imports/transactions/{run_uuid}/discard", s.requireSession(s.discardTransactionImport))
 		}

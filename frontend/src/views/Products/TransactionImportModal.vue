@@ -6,18 +6,23 @@ import {
   discardTransactionImport,
   getTransactionImport,
   listTransactionImports,
+  patchTransactionImportRow,
   previewTransactionImport,
+  resetTransactionImportRow,
   type ImportPreview,
   type ImportRow,
   type ImportRun,
+  type ImportRunPage,
 } from '@/api/imports'
 import { runOnce } from '@/sync/engine'
 import { useToast } from '@/composables/useToast'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiCard from '@/components/ui/UiCard.vue'
+import UiInput from '@/components/ui/UiInput.vue'
 import UiModal from '@/components/ui/UiModal.vue'
 import UiMoney from '@/components/ui/UiMoney.vue'
+import UiSelect from '@/components/ui/UiSelect.vue'
 import UiTable from '@/components/ui/UiTable.vue'
 
 const props = defineProps<{ product: ProductRow }>()
@@ -31,10 +36,65 @@ const history = ref<ImportRun[]>([])
 const loading = ref(false)
 const committing = ref(false)
 const discarding = ref(false)
+const saving = ref(false)
 const error = ref('')
+const filter = ref<'needs_review' | 'all' | 'ready' | 'duplicates' | 'edited'>('all')
+const editingIndex = ref<number | null>(null)
+const editDate = ref('')
+const editDirection = ref<'in' | 'out'>('out')
+const editAmount = ref('0')
+const editCounterparty = ref('')
+const editDescription = ref('')
+const editBankTxType = ref('')
+
+const filterOptions = [
+  { label: 'Needs review', value: 'needs_review' },
+  { label: 'All', value: 'all' },
+  { label: 'Ready', value: 'ready' },
+  { label: 'Duplicates', value: 'duplicates' },
+  { label: 'Edited', value: 'edited' },
+]
+
+const directionOptions = [
+  { label: 'In', value: 'in' },
+  { label: 'Out', value: 'out' },
+]
 
 const canCommit = computed(
-  () => preview.value?.detector.status === 'matched' && preview.value?.run.confidence === 'high',
+  () =>
+    preview.value?.detector.status === 'matched' &&
+    preview.value?.run.confidence === 'high' &&
+    (preview.value?.run.import_rows ?? 0) > 0,
+)
+
+const summaryCounts = computed(() => ({
+  ready: rows.value.filter(
+    (row) => !row.transaction_uuid && row.decision === 'import' && row.parse_warnings.length === 0,
+  ).length,
+  needsReview: rows.value.filter((row) => needsReview(row)).length,
+  duplicates: rows.value.filter((row) => row.decision === 'duplicate').length,
+  alreadyImported: rows.value.filter((row) => Boolean(row.transaction_uuid)).length,
+}))
+
+const filteredRows = computed(() => {
+  switch (filter.value) {
+    case 'needs_review':
+      return rows.value.filter((row) => needsReview(row))
+    case 'ready':
+      return rows.value.filter(
+        (row) => !row.transaction_uuid && row.decision === 'import' && row.parse_warnings.length === 0,
+      )
+    case 'duplicates':
+      return rows.value.filter((row) => row.decision === 'duplicate')
+    case 'edited':
+      return rows.value.filter((row) => Boolean(row.edited_at))
+    default:
+      return rows.value
+  }
+})
+
+const editingRow = computed(
+  () => rows.value.find((row) => row.row_index === editingIndex.value) ?? null,
 )
 
 watch(open, async (value) => {
@@ -43,10 +103,26 @@ watch(open, async (value) => {
     preview.value = null
     rows.value = []
     error.value = ''
+    filter.value = 'all'
+    stopEdit()
     return
   }
   await loadHistory()
 })
+
+watch(
+  rows,
+  (currentRows) => {
+    if (currentRows.some((row) => needsReview(row))) {
+      filter.value = 'needs_review'
+      return
+    }
+    if (filter.value === 'needs_review') {
+      filter.value = 'all'
+    }
+  },
+  { immediate: true },
+)
 
 async function loadHistory(): Promise<void> {
   history.value = await listTransactionImports(props.product.uuid)
@@ -70,7 +146,8 @@ async function onPreview(): Promise<void> {
     formData.append('file', selectedFile.value)
     const result = await previewTransactionImport(formData)
     preview.value = result
-    rows.value = result.sample_rows
+    rows.value = result.rows
+    stopEdit()
     await loadHistory()
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Failed to preview the import.'
@@ -79,10 +156,41 @@ async function onPreview(): Promise<void> {
   }
 }
 
-async function onLoadRows(): Promise<void> {
-  if (!preview.value) return
-  const page = await getTransactionImport(preview.value.run.uuid, 1, 250)
+function applyRunPage(page: ImportRunPage): void {
+  preview.value = {
+    run: page.run,
+    detector: {
+      status: page.run.detector_status,
+      format_key: page.run.detected_format_key,
+      bank_code: page.run.detected_bank_code,
+      product_kind: page.run.detected_product_kind,
+      confidence: page.run.confidence,
+      reasons: page.run.warnings,
+    },
+    summary: {
+      total_rows: page.run.total_rows,
+      import_rows: page.run.import_rows,
+      duplicate_rows: page.run.duplicate_rows,
+      rejected_rows: page.run.rejected_rows,
+      warning_count: page.run.warning_count,
+    },
+    rows: page.rows,
+  }
   rows.value = page.rows
+  stopEdit()
+}
+
+async function openRun(run: ImportRun): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    const page = await getTransactionImport(run.uuid, 1, 100000)
+    applyRunPage(page)
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Failed to load import run.'
+  } finally {
+    loading.value = false
+  }
 }
 
 async function onCommit(): Promise<void> {
@@ -90,10 +198,15 @@ async function onCommit(): Promise<void> {
   committing.value = true
   error.value = ''
   try {
-    await commitTransactionImport(preview.value.run.uuid)
+    const result = await commitTransactionImport(preview.value.run.uuid)
     await runOnce()
-    toast.success('Transactions imported.')
-    open.value = false
+    await openRun(result.run)
+    if (result.run.status === 'committed') {
+      toast.success('Transactions imported.')
+      open.value = false
+    } else {
+      toast.info('Import committed partially. Unresolved rows remain in this run.')
+    }
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Failed to commit the import.'
   } finally {
@@ -114,18 +227,13 @@ async function onDiscard(): Promise<void> {
     preview.value = null
     rows.value = []
     selectedFile.value = null
+    stopEdit()
     await loadHistory()
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Failed to discard the import preview.'
   } finally {
     discarding.value = false
   }
-}
-
-function rowVariant(decision: ImportRow['decision']): 'success' | 'warning' | 'danger' {
-  if (decision === 'import') return 'success'
-  if (decision === 'duplicate') return 'warning'
-  return 'danger'
 }
 
 function amount(row: ImportRow): number {
@@ -137,6 +245,86 @@ function reason(row: ImportRow): string {
   if (row.decision_reason) return row.decision_reason
   if (row.parse_warnings.length > 0) return row.parse_warnings.join(', ')
   return '—'
+}
+
+function needsReview(row: ImportRow): boolean {
+  return row.decision === 'reject' || row.parse_warnings.length > 0
+}
+
+function statusLabel(row: ImportRow): string {
+  if (row.transaction_uuid) return 'already imported'
+  if (row.decision === 'reject') return 'needs review'
+  if (row.decision === 'duplicate') return 'duplicate'
+  if (row.parse_warnings.length > 0) return 'warning'
+  return 'ready'
+}
+
+function statusVariant(row: ImportRow): 'success' | 'warning' | 'danger' | 'neutral' {
+  if (row.transaction_uuid) return 'neutral'
+  if (row.decision === 'reject') return 'danger'
+  if (row.decision === 'duplicate' || row.parse_warnings.length > 0) return 'warning'
+  return 'success'
+}
+
+function startEdit(row: ImportRow): void {
+  editingIndex.value = row.row_index
+  editDate.value = row.booked_at?.slice(0, 10) ?? ''
+  editDirection.value = row.direction ?? 'out'
+  editAmount.value = String((row.amount_cents ?? 0) / 100)
+  editCounterparty.value = row.counterparty ?? ''
+  editDescription.value = row.description ?? ''
+  editBankTxType.value = row.bank_tx_type ?? ''
+}
+
+function stopEdit(): void {
+  editingIndex.value = null
+  editDate.value = ''
+  editDirection.value = 'out'
+  editAmount.value = '0'
+  editCounterparty.value = ''
+  editDescription.value = ''
+  editBankTxType.value = ''
+}
+
+function inputToCents(value: string): number {
+  return Math.round(Number(String(value).replace(',', '.')) * 100)
+}
+
+async function saveCurrentRow(): Promise<void> {
+  if (!preview.value || !editingRow.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    const page = await patchTransactionImportRow(preview.value.run.uuid, editingRow.value.row_index, {
+      booked_at: editDate.value,
+      direction: editDirection.value,
+      amount_cents: inputToCents(editAmount.value),
+      counterparty: editCounterparty.value,
+      description: editDescription.value,
+      bank_tx_type: editBankTxType.value,
+    })
+    applyRunPage(page)
+    await loadHistory()
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Failed to save row changes.'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function resetRow(row: ImportRow): Promise<void> {
+  if (!preview.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    const page = await resetTransactionImportRow(preview.value.run.uuid, row.row_index)
+    applyRunPage(page)
+    await loadHistory()
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Failed to reset row.'
+  } finally {
+    saving.value = false
+  }
 }
 </script>
 
@@ -176,38 +364,44 @@ function reason(row: ImportRow): string {
 
         <div class="import-modal__summary">
           <div>
-            <span class="import-modal__label">Import</span>
-            <strong>{{ preview.summary.import_rows }}</strong>
+            <span class="import-modal__label">Ready</span>
+            <strong>{{ summaryCounts.ready }}</strong>
+          </div>
+          <div>
+            <span class="import-modal__label">Needs review</span>
+            <strong>{{ summaryCounts.needsReview }}</strong>
           </div>
           <div>
             <span class="import-modal__label">Duplicates</span>
-            <strong>{{ preview.summary.duplicate_rows }}</strong>
+            <strong>{{ summaryCounts.duplicates }}</strong>
           </div>
           <div>
-            <span class="import-modal__label">Rejected</span>
-            <strong>{{ preview.summary.rejected_rows }}</strong>
+            <span class="import-modal__label">Already imported</span>
+            <strong>{{ summaryCounts.alreadyImported }}</strong>
           </div>
-          <div>
-            <span class="import-modal__label">Warnings</span>
-            <strong>{{ preview.summary.warning_count }}</strong>
-          </div>
+        </div>
+
+        <div class="import-modal__toolbar">
+          <UiSelect v-model="filter" label="Filter rows" :options="filterOptions" />
+          <UiBadge :variant="preview.run.status === 'partial' ? 'warning' : 'neutral'">
+            {{ preview.run.status }}
+          </UiBadge>
         </div>
 
         <ul v-if="preview.run.warnings.length > 0" class="import-modal__warnings">
           <li v-for="warning in preview.run.warnings" :key="warning">{{ warning }}</li>
         </ul>
 
-        <UiButton v-if="rows.length < preview.run.total_rows" variant="ghost" @click="onLoadRows">
-          Load all preview rows
-        </UiButton>
-
         <div class="import-modal__table-wrap">
           <UiTable
-            :columns="['Status', 'Date', 'Details', 'Amount', 'Currency', 'Bank data', 'Reason']"
+            :columns="['Status', 'Date', 'Details', 'Amount', 'Currency', 'Bank data', 'Reason', 'Actions']"
           >
-            <tr v-for="row in rows" :key="row.row_index">
+            <tr v-for="row in filteredRows" :key="row.row_index">
               <td>
-                <UiBadge :variant="rowVariant(row.decision)">{{ row.decision }}</UiBadge>
+                <div class="import-modal__status-cell">
+                  <UiBadge :variant="statusVariant(row)">{{ statusLabel(row) }}</UiBadge>
+                  <UiBadge v-if="row.edited_at" variant="neutral">edited</UiBadge>
+                </div>
               </td>
               <td>{{ row.booked_at?.slice(0, 10) ?? '—' }}</td>
               <td>
@@ -231,9 +425,48 @@ function reason(row: ImportRow): string {
               </td>
               <td>{{ row.currency ?? '—' }}</td>
               <td>{{ row.bank_tx_type ?? row.bank_category ?? '—' }}</td>
-              <td>{{ reason(row) }}</td>
+              <td>
+                <div class="import-modal__reason">
+                  <span>{{ reason(row) }}</span>
+                  <span v-if="row.parse_warnings.length > 0" class="import-modal__muted">
+                    {{ row.parse_warnings.join(', ') }}
+                  </span>
+                </div>
+              </td>
+              <td>
+                <div class="import-modal__actions-col">
+                  <UiButton v-if="!row.transaction_uuid" variant="ghost" @click="startEdit(row)">
+                    Edit
+                  </UiButton>
+                  <UiButton
+                    v-if="row.edited_at && !row.transaction_uuid"
+                    variant="ghost"
+                    @click="resetRow(row)"
+                  >
+                    Reset
+                  </UiButton>
+                </div>
+              </td>
             </tr>
           </UiTable>
+        </div>
+
+        <div v-if="editingRow" class="import-modal__editor">
+          <h3 class="import-modal__editor-title">Edit staged row</h3>
+          <div class="import-modal__editor-grid">
+            <UiInput v-model="editDate" label="Booked date" type="date" />
+            <UiSelect v-model="editDirection" label="Direction" :options="directionOptions" />
+            <UiInput v-model="editAmount" label="Amount" type="number" />
+            <UiInput v-model="editCounterparty" label="Counterparty" />
+            <UiInput v-model="editDescription" label="Description" />
+            <UiInput v-model="editBankTxType" label="Bank transaction type" />
+          </div>
+          <div class="import-modal__editor-actions">
+            <UiButton variant="ghost" @click="stopEdit">Cancel</UiButton>
+            <UiButton variant="primary" :loading="saving" @click="saveCurrentRow">
+              Save row
+            </UiButton>
+          </div>
         </div>
       </UiCard>
 
@@ -242,23 +475,28 @@ function reason(row: ImportRow): string {
           No transaction imports yet.
         </div>
         <div v-else class="import-modal__history">
-          <div v-for="run in history.slice(0, 5)" :key="run.uuid" class="import-modal__history-row">
+          <button
+            v-for="run in history.slice(0, 8)"
+            :key="run.uuid"
+            class="import-modal__history-row"
+            @click="openRun(run)"
+          >
             <div>
               <strong>{{ run.file_name }}</strong>
-              <div class="import-modal__muted">{{ run.uploaded_at.slice(0, 10) }}</div>
+              <div class="import-modal__muted">{{ run.uploaded_at.slice(0, 10) }} · {{ run.pending_rows }} pending</div>
             </div>
             <UiBadge
               :variant="
                 run.status === 'committed'
                   ? 'success'
-                  : run.status === 'preview'
+                  : run.status === 'preview' || run.status === 'partial'
                     ? 'warning'
                     : 'neutral'
               "
             >
               {{ run.status }}
             </UiBadge>
-          </div>
+          </button>
         </div>
       </UiCard>
     </div>
@@ -323,9 +561,25 @@ function reason(row: ImportRow): string {
   overflow-x: auto;
 }
 
+.import-modal__toolbar {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
 .import-modal__details {
   display: flex;
   flex-direction: column;
+}
+
+.import-modal__reason,
+.import-modal__status-cell,
+.import-modal__actions-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
 .import-modal__history {
@@ -339,6 +593,36 @@ function reason(row: ImportRow): string {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+  border: none;
+  background: none;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.import-modal__editor {
+  border-top: 1px solid var(--color-border);
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+}
+
+.import-modal__editor-title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-base);
+}
+
+.import-modal__editor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-3);
+}
+
+.import-modal__editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 
 .import-modal__muted {

@@ -28,3 +28,4 @@ When implementing a new feature:
 | Products & transaction ledger | [05-products-and-ledger.md](./05-products-and-ledger.md) | ✅ |
 | Loans & mortgages | [06-loans-and-mortgages.md](./06-loans-and-mortgages.md) | ✅ |
 | Transaction file imports | [07-transaction-file-imports.md](./07-transaction-file-imports.md) | ✅ |
+| Import repair & debt overview | [08-import-repair-and-debt-overview.md](./08-import-repair-and-debt-overview.md) | ✅ |

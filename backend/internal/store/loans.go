@@ -415,10 +415,25 @@ type LoanPayment struct {
 // ListExtraLoanPayments returns posted extra repayments on a loan product,
 // oldest first — the actual early repayments the schedule must fold in.
 func (s *Store) ListExtraLoanPayments(ctx context.Context, productUUID string) ([]LoanPayment, error) {
+	all, err := s.ListLoanPayments(ctx, productUUID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LoanPayment, 0, len(all))
+	for _, payment := range all {
+		if payment.PaymentType.Valid && payment.PaymentType.String == "extra" {
+			out = append(out, payment)
+		}
+	}
+	return out, nil
+}
+
+// ListLoanPayments returns all posted scheduled and extra loan payments, oldest first.
+func (s *Store) ListLoanPayments(ctx context.Context, productUUID string) ([]LoanPayment, error) {
 	rows, err := s.DB.QueryContext(ctx,
 		`SELECT uuid, booked_at, amount_cents, loan_principal_cents, loan_interest_cents, loan_payment_type
 		 FROM transactions
-		 WHERE product_uuid = ? AND deleted = 0 AND status = 'posted' AND loan_payment_type = 'extra'
+		 WHERE product_uuid = ? AND deleted = 0 AND status = 'posted' AND loan_payment_type IN ('scheduled', 'extra')
 		 ORDER BY booked_at`, productUUID)
 	if err != nil {
 		return nil, err

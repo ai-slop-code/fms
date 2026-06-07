@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,8 +13,9 @@ import (
 )
 
 type scheduleResponse struct {
-	Summary loan.Summary       `json:"summary"`
-	Rows    []loan.ScheduleRow `json:"rows"`
+	Summary       loan.Summary         `json:"summary"`
+	Rows          []loan.ScheduleRow   `json:"rows"`
+	RefixOverview []loan.RefixOverview `json:"refix_overview,omitempty"`
 }
 
 // getLoanSchedule computes a loan/mortgage's amortization schedule online
@@ -56,6 +58,12 @@ func (s *Server) getLoanSchedule(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	allPayments, err := st.ListLoanPayments(r.Context(), productUUID)
+	if err != nil {
+		s.Log.Error("list all loan payments failed", "error", err)
+		WriteError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
 
 	inputs, err := buildLoanInputs(term, refixes, payments)
 	if err != nil {
@@ -67,7 +75,86 @@ func (s *Server) getLoanSchedule(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	WriteJSON(w, http.StatusOK, scheduleResponse{Summary: summary, Rows: rows})
+	summary.CurrentRefixEndDate = currentRefixEndDate(refixes, time.Now().UTC())
+	refixOverview, err := buildRefixOverview(refixes, allPayments, rows)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, scheduleResponse{Summary: summary, Rows: rows, RefixOverview: refixOverview})
+}
+
+func currentRefixEndDate(refixes []store.RefixPeriod, asOf time.Time) *time.Time {
+	if len(refixes) == 0 {
+		return nil
+	}
+	for _, refix := range refixes {
+		from, err := parseLoanDate(refix.FromDate)
+		if err != nil {
+			continue
+		}
+		to, err := parseLoanDate(refix.ToDate)
+		if err != nil {
+			continue
+		}
+		if (asOf.Equal(from) || asOf.After(from)) && asOf.Before(to) {
+			end := to
+			return &end
+		}
+	}
+	for _, refix := range refixes {
+		from, err := parseLoanDate(refix.FromDate)
+		if err != nil {
+			continue
+		}
+		if from.After(asOf) {
+			to, err := parseLoanDate(refix.ToDate)
+			if err != nil {
+				continue
+			}
+			end := to
+			return &end
+		}
+	}
+	return nil
+}
+
+func buildRefixOverview(refixes []store.RefixPeriod, payments []store.LoanPayment, rows []loan.ScheduleRow) ([]loan.RefixOverview, error) {
+	if len(refixes) == 0 {
+		return nil, nil
+	}
+	ratePeriods := make([]loan.RatePeriod, 0, len(refixes))
+	actual := make([]loan.ActualPayment, 0, len(payments))
+	for _, refix := range refixes {
+		from, err := parseLoanDate(refix.FromDate)
+		if err != nil {
+			return nil, errors.New("invalid refix from_date")
+		}
+		to, err := parseLoanDate(refix.ToDate)
+		if err != nil {
+			return nil, errors.New("invalid refix to_date")
+		}
+		ratePeriods = append(ratePeriods, loan.RatePeriod{From: from, To: to, AnnualRateBps: refix.AnnualRateBps})
+	}
+	for _, payment := range payments {
+		date, err := parseLoanDate(payment.BookedAt)
+		if err != nil {
+			continue
+		}
+		actual = append(actual, loan.ActualPayment{
+			Date:           date,
+			PrincipalCents: nullInt64Value(payment.PrincipalCents),
+			InterestCents:  nullInt64Value(payment.InterestCents),
+		})
+	}
+	return loan.BuildRefixOverview(ratePeriods, rows, actual, time.Now().UTC()), nil
+}
+
+func nullInt64Value(value sql.NullInt64) int64 {
+	if !value.Valid {
+		return 0
+	}
+	return value.Int64
 }
 
 // buildLoanInputs assembles the engine inputs: the rate timeline from the

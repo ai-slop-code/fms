@@ -21,8 +21,10 @@ export interface ImportRun {
   detected_product_kind?: string
   detector_status: ImportDetector['status']
   confidence: ImportDetector['confidence']
-  status: 'preview' | 'committed' | 'failed' | 'discarded'
+  status: 'preview' | 'partial' | 'committed' | 'failed' | 'discarded'
   total_rows: number
+  resolved_rows: number
+  pending_rows: number
   import_rows: number
   duplicate_rows: number
   rejected_rows: number
@@ -58,6 +60,9 @@ export interface ImportRow {
   decision: 'import' | 'duplicate' | 'reject'
   decision_reason?: string | null
   parse_warnings: string[]
+  edited_fields?: Record<string, unknown>
+  edited_at?: string | null
+  validated_at?: string | null
   transaction_uuid?: string | null
 }
 
@@ -71,7 +76,7 @@ export interface ImportPreview {
     rejected_rows: number
     warning_count: number
   }
-  sample_rows: ImportRow[]
+  rows: ImportRow[]
 }
 
 export interface ImportRunPage {
@@ -83,6 +88,15 @@ export interface ImportRunPage {
 
 export interface ImportHistoryResponse {
   runs: ImportRun[]
+}
+
+export interface ImportRowPatch {
+  booked_at?: string | null
+  direction?: 'in' | 'out' | null
+  amount_cents?: number | null
+  counterparty?: string | null
+  description?: string | null
+  bank_tx_type?: string | null
 }
 
 export function previewTransactionImport(formData: FormData): Promise<ImportPreview> {
@@ -105,6 +119,27 @@ export function commitTransactionImport(runUuid: string): Promise<{ run: ImportR
     method: 'POST',
     body: JSON.stringify({}),
   })
+}
+
+export function patchTransactionImportRow(
+  runUuid: string,
+  rowIndex: number,
+  patch: ImportRowPatch,
+): Promise<ImportRunPage> {
+  return api<ImportRunPage>(`/imports/transactions/${encodeURIComponent(runUuid)}/rows/${rowIndex}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })
+}
+
+export function resetTransactionImportRow(runUuid: string, rowIndex: number): Promise<ImportRunPage> {
+  return api<ImportRunPage>(
+    `/imports/transactions/${encodeURIComponent(runUuid)}/rows/${rowIndex}/reset`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  )
 }
 
 export function discardTransactionImport(runUuid: string): Promise<void> {

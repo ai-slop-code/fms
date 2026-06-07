@@ -64,12 +64,35 @@ type ScheduleRow struct {
 
 // Summary aggregates the schedule into the headline figures the UI shows.
 type Summary struct {
+	OriginalPrincipalCents   int64      `json:"original_principal_cents"`
 	MonthlyPaymentCents     int64     `json:"monthly_payment_cents"`
 	PayoffDate              time.Time `json:"payoff_date"`
 	TotalInterestCents      int64     `json:"total_interest_cents"`
 	CurrentOutstandingCents int64     `json:"current_outstanding_cents"`
 	CurrentRateBps          int       `json:"current_rate_bps"`
 	AverageRateBps          int       `json:"average_rate_bps"`
+	NextInstallmentDate     *time.Time `json:"next_installment_date,omitempty"`
+	CurrentRefixEndDate     *time.Time `json:"current_refix_end_date,omitempty"`
+}
+
+// ActualPayment is a booked repayment used for refix actual totals.
+type ActualPayment struct {
+	Date           time.Time
+	PrincipalCents int64
+	InterestCents  int64
+}
+
+// RefixOverview summarizes one mortgage refix window.
+type RefixOverview struct {
+	FromDate               time.Time `json:"from_date"`
+	ToDate                 time.Time `json:"to_date"`
+	AnnualRateBps          int       `json:"annual_rate_bps"`
+	MonthsInEffect         int       `json:"months_in_effect"`
+	ScheduledPaymentCents  int64     `json:"scheduled_payment_cents"`
+	PlannedPrincipalCents  int64     `json:"planned_principal_cents"`
+	PlannedInterestCents   int64     `json:"planned_interest_cents"`
+	ActualPrincipalCents   int64     `json:"actual_principal_cents"`
+	ActualInterestCents    int64     `json:"actual_interest_cents"`
 }
 
 // ErrInvalidInputs is returned (wrapped) when the inputs fail validation.
@@ -189,6 +212,7 @@ func summarize(rows []ScheduleRow, in Inputs) Summary {
 	avgRate := int(bankersRound(float64(rateSum) / float64(len(rows))))
 
 	sum := Summary{
+		OriginalPrincipalCents:   in.PrincipalCents,
 		PayoffDate:              rows[len(rows)-1].Date,
 		TotalInterestCents:      totalInterest,
 		AverageRateBps:          avgRate,
@@ -225,10 +249,57 @@ func summarize(rows []ScheduleRow, in Inputs) Summary {
 		if in.AsOf.IsZero() || row.Date.After(in.AsOf) {
 			sum.MonthlyPaymentCents = row.PaymentCents
 			sum.CurrentRateBps = row.AnnualRateBps
+			nextDate := row.Date
+			sum.NextInstallmentDate = &nextDate
 			break
 		}
 	}
+	if sum.NextInstallmentDate == nil {
+		lastDate := rows[len(rows)-1].Date
+		sum.NextInstallmentDate = &lastDate
+	}
 	return sum
+}
+
+// BuildRefixOverview derives planned and actual totals for each refix window.
+func BuildRefixOverview(periods []RatePeriod, rows []ScheduleRow, payments []ActualPayment, asOf time.Time) []RefixOverview {
+	if len(periods) == 0 {
+		return nil
+	}
+	out := make([]RefixOverview, 0, len(periods))
+	for _, period := range periods {
+		item := RefixOverview{FromDate: period.From, ToDate: period.To, AnnualRateBps: period.AnnualRateBps}
+		for _, row := range rows {
+			if row.Date.Before(period.From) {
+				continue
+			}
+			if !period.To.IsZero() && !row.Date.Before(period.To) {
+				continue
+			}
+			item.MonthsInEffect++
+			if item.ScheduledPaymentCents == 0 {
+				item.ScheduledPaymentCents = row.PaymentCents
+			}
+			item.PlannedPrincipalCents += row.PrincipalCents + row.ExtraCents
+			item.PlannedInterestCents += row.InterestCents
+		}
+		for _, payment := range payments {
+			if payment.Date.Before(period.From) {
+				continue
+			}
+			if !period.To.IsZero() && !payment.Date.Before(period.To) {
+				continue
+			}
+			item.ActualPrincipalCents += payment.PrincipalCents
+			item.ActualInterestCents += payment.InterestCents
+		}
+		if !asOf.IsZero() && !period.To.IsZero() && period.To.Before(asOf) {
+			out = append(out, item)
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func validate(in Inputs) error {

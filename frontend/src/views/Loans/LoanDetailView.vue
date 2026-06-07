@@ -29,6 +29,7 @@ const refixes = computed(() => loansStore.refixesFor(productUuid.value))
 const cached = computed(() => schedules.value[productUuid.value])
 const summary = computed(() => cached.value?.schedule.summary)
 const rows = computed(() => cached.value?.schedule.rows ?? [])
+const refixOverview = computed(() => cached.value?.schedule.refix_overview ?? [])
 const isMortgage = computed(() => product.value?.kind === 'mortgage')
 const currency = computed(() => product.value?.currency ?? 'EUR')
 
@@ -63,6 +64,11 @@ function pct(bps: number | undefined | null): string {
 function fmtDate(value: string | undefined): string {
   if (!value) return '—'
   return value.slice(0, 10)
+}
+
+function isCurrentOverviewRow(fromDate: string, toDate: string): boolean {
+  const today = new Date().toISOString().slice(0, 10)
+  return fromDate <= today && today < toDate
 }
 
 const termProgress = computed(() => {
@@ -334,6 +340,35 @@ async function savePayment(): Promise<void> {
             </td>
           </tr>
         </UiTable>
+
+        <div class="loan__section-head loan__section-head--overview">
+          <h2 class="loan__section-title">Refix overview</h2>
+        </div>
+        <UiEmptyState
+          v-if="refixOverview.length === 0"
+          title="No refix overview yet"
+          message="Add at least one refix period to see planned and actual totals."
+        />
+        <UiTable
+          v-else
+          :columns="['From', 'To', 'Rate', 'Months', 'Scheduled payment', 'Planned principal', 'Planned interest', 'Actual principal', 'Actual interest']"
+        >
+          <tr
+            v-for="row in refixOverview"
+            :key="`${row.from_date}-${row.to_date}`"
+            :class="{ 'loan__overview-row--current': isCurrentOverviewRow(row.from_date, row.to_date) }"
+          >
+            <td>{{ fmtDate(row.from_date) }}</td>
+            <td>{{ fmtDate(row.to_date) }}</td>
+            <td>{{ pct(row.annual_rate_bps) }}</td>
+            <td>{{ row.months_in_effect }}</td>
+            <td><UiMoney :amount-cents="row.scheduled_payment_cents" :currency="currency" /></td>
+            <td><UiMoney :amount-cents="row.planned_principal_cents" :currency="currency" /></td>
+            <td><UiMoney :amount-cents="row.planned_interest_cents" :currency="currency" /></td>
+            <td><UiMoney :amount-cents="row.actual_principal_cents" :currency="currency" /></td>
+            <td><UiMoney :amount-cents="row.actual_interest_cents" :currency="currency" /></td>
+          </tr>
+        </UiTable>
       </section>
 
       <section class="loan__payments">
@@ -483,6 +518,10 @@ async function savePayment(): Promise<void> {
   margin-bottom: var(--space-3);
 }
 
+.loan__section-head--overview {
+  margin-top: var(--space-4);
+}
+
 .loan__svg {
   width: 100%;
   height: 120px;
@@ -529,6 +568,10 @@ async function savePayment(): Promise<void> {
 .loan__row-actions {
   display: flex;
   gap: var(--space-2);
+}
+
+.loan__overview-row--current {
+  background: color-mix(in srgb, var(--color-success) 8%, transparent);
 }
 
 .loan-modal {

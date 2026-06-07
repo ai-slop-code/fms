@@ -9,7 +9,9 @@ import {
   discardTransactionImport,
   getTransactionImport,
   listTransactionImports,
+  patchTransactionImportRow,
   previewTransactionImport,
+  resetTransactionImportRow,
 } from './imports'
 
 describe('imports api', () => {
@@ -50,6 +52,22 @@ describe('imports api', () => {
       body: JSON.stringify({}),
     })
     expect(mocks.api).toHaveBeenNthCalledWith(2, '/imports/transactions/run-1/discard', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+  })
+
+  it('patches and resets staged rows', async () => {
+    mocks.api.mockResolvedValue({ run: { uuid: 'run-1' }, rows: [], page: 1, page_size: 100 })
+
+    await patchTransactionImportRow('run 1', 7, { counterparty: 'Merchant' })
+    await resetTransactionImportRow('run 1', 7)
+
+    expect(mocks.api).toHaveBeenNthCalledWith(1, '/imports/transactions/run%201/rows/7', {
+      method: 'PATCH',
+      body: JSON.stringify({ counterparty: 'Merchant' }),
+    })
+    expect(mocks.api).toHaveBeenNthCalledWith(2, '/imports/transactions/run%201/rows/7/reset', {
       method: 'POST',
       body: JSON.stringify({}),
     })

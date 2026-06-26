@@ -109,12 +109,12 @@ const CHART_H = 96
 const bars = computed(() => {
   const data = rows.value
   if (data.length === 0) return []
-  const maxPayment = Math.max(...data.map((r) => r.payment_cents + r.extra_cents), 1)
+  const maxPayment = Math.max(...data.map((r) => r.payment_cents), 1)
   const barW = CHART_W / data.length
   return data.map((r, i) => {
-    const total = r.payment_cents + r.extra_cents
+    const total = r.payment_cents
     const h = (total / maxPayment) * CHART_H
-    const principalShare = total === 0 ? 0 : (r.principal_cents + r.extra_cents) / total
+    const principalShare = total === 0 ? 0 : r.principal_cents / total
     const principalH = h * principalShare
     const interestH = h - principalH
     return {
@@ -124,6 +124,8 @@ const bars = computed(() => {
       interestH,
       principalY: CHART_H - principalH,
       principalH,
+      extraY: 0,
+      extraH: r.extra_cents > 0 ? 4 : 0,
     }
   })
 })
@@ -357,6 +359,15 @@ async function savePayment(): Promise<void> {
             :height="b.interestH"
             class="loan__bar loan__bar--interest"
           />
+          <rect
+            v-for="(b, i) in bars"
+            :key="`e${i}`"
+            :x="b.x"
+            :y="b.extraY"
+            :width="b.w"
+            :height="b.extraH"
+            class="loan__bar loan__bar--extra"
+          />
         </svg>
         <div class="loan__legend">
           <span class="loan__legend-item"
@@ -364,6 +375,9 @@ async function savePayment(): Promise<void> {
           >
           <span class="loan__legend-item"
             ><i class="loan__swatch loan__swatch--interest" /> Interest</span
+          >
+          <span class="loan__legend-item"
+            ><i class="loan__swatch loan__swatch--extra" /> Extra</span
           >
         </div>
       </section>
@@ -597,6 +611,11 @@ async function savePayment(): Promise<void> {
   fill: var(--color-danger);
 }
 
+.loan__bar--extra {
+  fill: var(--color-success);
+  opacity: 0.55;
+}
+
 .loan__legend {
   display: flex;
   gap: var(--space-4);
@@ -624,6 +643,10 @@ async function savePayment(): Promise<void> {
 
 .loan__swatch--interest {
   background: var(--color-danger);
+}
+
+.loan__swatch--extra {
+  background: color-mix(in srgb, var(--color-success) 55%, transparent);
 }
 
 .loan__row-actions {

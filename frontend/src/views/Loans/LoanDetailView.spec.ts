@@ -187,6 +187,31 @@ describe('LoanDetailView', () => {
     expect(wrapper.text()).toContain('831400 EUR')
   })
 
+  it('keeps extra repayments from flattening scheduled chart bars', async () => {
+    schedules.value['mortgage-1'].schedule.rows.push({
+      period: 2,
+      date: '2026-08-15',
+      payment_cents: 63265,
+      principal_cents: 50163,
+      interest_cents: 13102,
+      extra_cents: 2500000,
+      balance_cents: 8333837,
+      annual_rate_bps: 390,
+    })
+
+    const wrapper = mount(LoanDetailView, { global: { stubs } })
+    await Promise.resolve()
+
+    const principalBars = wrapper.findAll('.loan__bar--principal')
+    const interestBars = wrapper.findAll('.loan__bar--interest')
+    const extraBars = wrapper.findAll('.loan__bar--extra')
+
+    expect(Number(principalBars[0].attributes('height'))).toBeGreaterThan(75)
+    expect(Number(interestBars[0].attributes('height'))).toBeGreaterThan(20)
+    expect(extraBars[0].attributes('height')).toBe('0')
+    expect(extraBars[1].attributes('height')).toBe('4')
+  })
+
   it('defaults a new refix from date to the previous refix to date', async () => {
     refixes.value.push({
       uuid: 'r2',

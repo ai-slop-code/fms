@@ -276,7 +276,7 @@ func TestTransactionApplierPreservesImportedFields(t *testing.T) {
 		"booked_at":     "2026-01-01T10:00:00Z",
 		"value_date":    "2026-01-02T10:00:00Z",
 		"direction":     "out",
-		"amount_cents":  2500,
+		"amount_cents":  0,
 		"currency":      "EUR",
 		"status":        "posted",
 		"counterparty":  "Utility Company",
@@ -296,6 +296,9 @@ func TestTransactionApplierPreservesImportedFields(t *testing.T) {
 	}
 	if got.Source != "import" {
 		t.Fatalf("source: got %q want import", got.Source)
+	}
+	if got.AmountCents != 0 {
+		t.Fatalf("amount_cents: got %d want 0", got.AmountCents)
 	}
 	if !got.ValueDate.Valid || got.ValueDate.String != "2026-01-02T10:00:00Z" {
 		t.Fatalf("value_date: %+v", got.ValueDate)

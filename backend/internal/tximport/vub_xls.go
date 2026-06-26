@@ -57,7 +57,7 @@ func (vubXLSParser) Parse(_ context.Context, file io.Reader) (ParsedFile, error)
 			}
 			continue
 		}
-		signedAmount, err := parseSignedCents(strings.TrimSpace(row[3]))
+		signedAmount, err := parseRequiredSignedCents(strings.TrimSpace(row[3]))
 		if err != nil {
 			return ParsedFile{}, fmt.Errorf("vub row %d amount: %w", i+1, err)
 		}

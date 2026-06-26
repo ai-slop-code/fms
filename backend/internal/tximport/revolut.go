@@ -66,7 +66,7 @@ func (revolutParser) Parse(_ context.Context, file io.Reader) (ParsedFile, error
 			}
 			valueDate = stringPtr(parsed)
 		}
-		signedAmount, err := parseSignedCents(cell(record, idxAmount))
+		signedAmount, err := parseRequiredSignedCents(cell(record, idxAmount))
 		if err != nil {
 			return ParsedFile{}, fmt.Errorf("revolut row %d amount: %w", i+2, err)
 		}

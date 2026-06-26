@@ -55,7 +55,7 @@ func (slspCardParser) Detect(_ string, _ []byte, textSample []byte) (DetectorRes
 		Confidence:  confidence,
 		Reasons:     []string{"utf16le-semicolon-csv", "recognized-slsp-header-set", "credit-card-shape"},
 	}, true
-	}
+}
 
 func (slspCardParser) Parse(_ context.Context, file io.Reader) (ParsedFile, error) {
 	return parseSLSP(file, "credit_card")
@@ -148,7 +148,7 @@ func parseSLSP(file io.Reader, kind string) (ParsedFile, error) {
 			}
 			valueDate = stringPtr(parsed)
 		}
-		signedAmount, err := parseSignedCents(cell(record, idxAmount))
+		signedAmount, err := parseRequiredSignedCents(cell(record, idxAmount))
 		if err != nil {
 			return ParsedFile{}, fmt.Errorf("slsp row %d amount: %w", i+2, err)
 		}

@@ -45,10 +45,10 @@ type PreviewSummary struct {
 
 // PreviewResult is the API-facing preview response.
 type PreviewResult struct {
-	Run       ImportRun      `json:"run"`
-	Detector  DetectorResult `json:"detector"`
-	Summary   PreviewSummary `json:"summary"`
-	Rows      []ImportRunRow  `json:"rows"`
+	Run      ImportRun      `json:"run"`
+	Detector DetectorResult `json:"detector"`
+	Summary  PreviewSummary `json:"summary"`
+	Rows     []ImportRunRow `json:"rows"`
 }
 
 // RunPage contains a paginated import run view.
@@ -231,10 +231,10 @@ func (s *Service) Preview(ctx context.Context, h *tenant.Handle, in PreviewInput
 		return PreviewResult{}, err
 	}
 	return PreviewResult{
-		Run:       stored,
-		Detector:  detector,
-		Summary:   PreviewSummary{TotalRows: stored.TotalRows, ImportRows: stored.ImportRows, DuplicateRows: stored.DuplicateRows, RejectedRows: stored.RejectedRows, WarningCount: stored.WarningCount},
-		Rows:      rows,
+		Run:      stored,
+		Detector: detector,
+		Summary:  PreviewSummary{TotalRows: stored.TotalRows, ImportRows: stored.ImportRows, DuplicateRows: stored.DuplicateRows, RejectedRows: stored.RejectedRows, WarningCount: stored.WarningCount},
+		Rows:     rows,
 	}, nil
 }
 
@@ -604,7 +604,7 @@ func classifyRow(row NormalizedRow, productCurrency string, exactDuplicate bool,
 		reason := "exact file already committed for this product"
 		return "duplicate", &reason
 	}
-	if row.BookedAt == "" || row.Direction == "" || row.AmountCents <= 0 || strings.TrimSpace(row.Currency) == "" {
+	if row.BookedAt == "" || row.Direction == "" || strings.TrimSpace(row.Currency) == "" {
 		reason := "mandatory fields are missing after normalization"
 		return "reject", &reason
 	}
@@ -724,8 +724,8 @@ func applyEdit(row NormalizedRow, formatKey, productUUID string, in EditRowInput
 		row.Direction = direction
 	}
 	if in.AmountCents != nil {
-		if *in.AmountCents <= 0 {
-			return row, errors.New("amount_cents must be greater than 0")
+		if *in.AmountCents < 0 {
+			return row, errors.New("amount_cents must be greater than or equal to 0")
 		}
 		row.AmountCents = *in.AmountCents
 	}

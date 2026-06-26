@@ -176,6 +176,13 @@ func parseSignedCents(value string) (int64, error) {
 	return int64(f*100 + float64(signOf(f))*0.5), nil
 }
 
+func parseRequiredSignedCents(value string) (int64, error) {
+	if strings.TrimSpace(value) == "" {
+		return 0, fmt.Errorf("amount is required")
+	}
+	return parseSignedCents(value)
+}
+
 func signOf(v float64) int64 {
 	if v < 0 {
 		return -1

@@ -121,7 +121,14 @@ func applyTxCreate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPay
 	if direction != "in" && direction != "out" {
 		return opsync.Reject("direction must be in or out")
 	}
-	if p.AmountCents == nil || *p.AmountCents <= 0 {
+	source := strDeref(p.Source)
+	if source == "" {
+		source = "manual"
+	}
+	if source != "manual" && source != "import" {
+		return opsync.Reject("source must be manual or import")
+	}
+	if p.AmountCents == nil || *p.AmountCents < 0 || (source != "import" && *p.AmountCents == 0) {
 		return opsync.Reject("amount_cents must be greater than 0")
 	}
 	fee := int64Deref(p.FeeCents)
@@ -145,13 +152,6 @@ func applyTxCreate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPay
 	}
 	if p.ValueDate != nil && *p.ValueDate != "" && !validRFC3339(*p.ValueDate) {
 		return opsync.Reject("value_date must be an RFC3339 timestamp")
-	}
-	source := strDeref(p.Source)
-	if source == "" {
-		source = "manual"
-	}
-	if source != "manual" && source != "import" {
-		return opsync.Reject("source must be manual or import")
 	}
 	if err := validateLoanFields(productKind, direction, *p.AmountCents, p); err != nil {
 		return err
@@ -211,11 +211,11 @@ func validateLoanFields(productKind, direction string, amount int64, p txPayload
 }
 
 func applyTxUpdate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPayload) error {
-	var existingProduct, existingCurrency string
+	var existingProduct, existingCurrency, existingSource string
 	var deleted int
 	err := ac.Tx.QueryRowContext(ctx,
-		`SELECT product_uuid, currency, deleted FROM transactions WHERE uuid = ?`, uuid).
-		Scan(&existingProduct, &existingCurrency, &deleted)
+		`SELECT product_uuid, currency, source, deleted FROM transactions WHERE uuid = ?`, uuid).
+		Scan(&existingProduct, &existingCurrency, &existingSource, &deleted)
 	if err == sql.ErrNoRows {
 		return opsync.Reject("transaction not found")
 	}
@@ -234,7 +234,7 @@ func applyTxUpdate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p txPay
 	if p.Direction != nil && *p.Direction != "in" && *p.Direction != "out" {
 		return opsync.Reject("direction must be in or out")
 	}
-	if p.AmountCents != nil && *p.AmountCents <= 0 {
+	if p.AmountCents != nil && (*p.AmountCents < 0 || (existingSource != "import" && *p.AmountCents == 0)) {
 		return opsync.Reject("amount_cents must be greater than 0")
 	}
 	if p.FeeCents != nil && *p.FeeCents < 0 {

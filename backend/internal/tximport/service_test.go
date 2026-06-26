@@ -61,10 +61,10 @@ func readFixture(t *testing.T, name string) []byte {
 
 func TestPreviewSupportedFixtures(t *testing.T) {
 	tests := []struct {
-		name          string
-		fixture       string
-		productKind   string
-		bankCode      string
+		name           string
+		fixture        string
+		productKind    string
+		bankCode       string
 		expectedFormat string
 	}{
 		{name: "revolut current", fixture: "revolut_current_account.csv", productKind: "current", bankCode: "revolut", expectedFormat: "revolut.current.csv.v1"},
@@ -96,6 +96,33 @@ func TestPreviewSupportedFixtures(t *testing.T) {
 				t.Fatalf("expected parsed rows, got 0")
 			}
 		})
+	}
+}
+
+func TestPreviewAllowsZeroAmountImportRows(t *testing.T) {
+	h, dataDir := newImportHandle(t)
+	seedProduct(t, h, "p1", "current", "slsp", "EUR")
+	svc := NewService(dataDir, 10*1024*1024, 168000000000000, 432000000000000)
+	preview, err := svc.Preview(context.Background(), h, PreviewInput{
+		ProductUUID: "p1",
+		FileName:    "slsp_current_account.csv",
+		ContentType: "text/csv",
+		File:        readerFromBytes(readFixture(t, "slsp_current_account.csv")),
+	})
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	zeroRows := 0
+	for _, row := range preview.Rows {
+		if row.AmountCents != nil && *row.AmountCents == 0 {
+			zeroRows++
+			if row.Decision != "import" {
+				t.Fatalf("zero amount row %d decision: got %q reason %v want import", row.RowIndex, row.Decision, row.DecisionReason)
+			}
+		}
+	}
+	if zeroRows == 0 {
+		t.Fatalf("expected fixture to include zero amount rows")
 	}
 }
 
@@ -132,6 +159,31 @@ func TestCommitCreatesTransactionsAndOpLog(t *testing.T) {
 	}
 	if opCount != txCount {
 		t.Fatalf("imported ops: got %d want %d", opCount, txCount)
+	}
+}
+
+func TestCommitCreatesZeroAmountImportedTransactions(t *testing.T) {
+	h, dataDir := newImportHandle(t)
+	seedProduct(t, h, "p1", "current", "slsp", "EUR")
+	svc := NewService(dataDir, 10*1024*1024, 168000000000000, 432000000000000)
+	preview, err := svc.Preview(context.Background(), h, PreviewInput{
+		ProductUUID: "p1",
+		FileName:    "slsp_current_account.csv",
+		ContentType: "text/csv",
+		File:        readerFromBytes(readFixture(t, "slsp_current_account.csv")),
+	})
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if _, err := svc.Commit(context.Background(), h, preview.Run.UUID); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	var txCount int
+	if err := h.DB.QueryRow(`SELECT COUNT(1) FROM transactions WHERE product_uuid = ? AND source = 'import' AND amount_cents = 0`, "p1").Scan(&txCount); err != nil {
+		t.Fatalf("count zero amount imports: %v", err)
+	}
+	if txCount == 0 {
+		t.Fatalf("expected zero amount imported transactions")
 	}
 }
 

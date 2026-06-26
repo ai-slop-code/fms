@@ -64,13 +64,13 @@ type ScheduleRow struct {
 
 // Summary aggregates the schedule into the headline figures the UI shows.
 type Summary struct {
-	OriginalPrincipalCents   int64      `json:"original_principal_cents"`
-	MonthlyPaymentCents     int64     `json:"monthly_payment_cents"`
-	PayoffDate              time.Time `json:"payoff_date"`
-	TotalInterestCents      int64     `json:"total_interest_cents"`
-	CurrentOutstandingCents int64     `json:"current_outstanding_cents"`
-	CurrentRateBps          int       `json:"current_rate_bps"`
-	AverageRateBps          int       `json:"average_rate_bps"`
+	OriginalPrincipalCents  int64      `json:"original_principal_cents"`
+	MonthlyPaymentCents     int64      `json:"monthly_payment_cents"`
+	PayoffDate              time.Time  `json:"payoff_date"`
+	TotalInterestCents      int64      `json:"total_interest_cents"`
+	CurrentOutstandingCents int64      `json:"current_outstanding_cents"`
+	CurrentRateBps          int        `json:"current_rate_bps"`
+	AverageRateBps          int        `json:"average_rate_bps"`
 	NextInstallmentDate     *time.Time `json:"next_installment_date,omitempty"`
 	CurrentRefixEndDate     *time.Time `json:"current_refix_end_date,omitempty"`
 }
@@ -84,15 +84,17 @@ type ActualPayment struct {
 
 // RefixOverview summarizes one mortgage refix window.
 type RefixOverview struct {
-	FromDate               time.Time `json:"from_date"`
-	ToDate                 time.Time `json:"to_date"`
-	AnnualRateBps          int       `json:"annual_rate_bps"`
-	MonthsInEffect         int       `json:"months_in_effect"`
-	ScheduledPaymentCents  int64     `json:"scheduled_payment_cents"`
-	PlannedPrincipalCents  int64     `json:"planned_principal_cents"`
-	PlannedInterestCents   int64     `json:"planned_interest_cents"`
-	ActualPrincipalCents   int64     `json:"actual_principal_cents"`
-	ActualInterestCents    int64     `json:"actual_interest_cents"`
+	FromDate                time.Time `json:"from_date"`
+	ToDate                  time.Time `json:"to_date"`
+	AnnualRateBps           int       `json:"annual_rate_bps"`
+	MonthsInEffect          int       `json:"months_in_effect"`
+	ScheduledPaymentCents   int64     `json:"scheduled_payment_cents"`
+	PlannedPrincipalCents   int64     `json:"planned_principal_cents"`
+	PlannedInterestCents    int64     `json:"planned_interest_cents"`
+	RemainingPrincipalCents int64     `json:"remaining_principal_cents"`
+	PrincipalPaidBps        int       `json:"principal_paid_bps"`
+	ActualPrincipalCents    int64     `json:"actual_principal_cents"`
+	ActualInterestCents     int64     `json:"actual_interest_cents"`
 }
 
 // ErrInvalidInputs is returned (wrapped) when the inputs fail validation.
@@ -212,7 +214,7 @@ func summarize(rows []ScheduleRow, in Inputs) Summary {
 	avgRate := int(bankersRound(float64(rateSum) / float64(len(rows))))
 
 	sum := Summary{
-		OriginalPrincipalCents:   in.PrincipalCents,
+		OriginalPrincipalCents:  in.PrincipalCents,
 		PayoffDate:              rows[len(rows)-1].Date,
 		TotalInterestCents:      totalInterest,
 		AverageRateBps:          avgRate,
@@ -282,6 +284,11 @@ func BuildRefixOverview(periods []RatePeriod, rows []ScheduleRow, payments []Act
 			}
 			item.PlannedPrincipalCents += row.PrincipalCents + row.ExtraCents
 			item.PlannedInterestCents += row.InterestCents
+			item.RemainingPrincipalCents = row.BalanceCents
+		}
+		startPrincipal := item.PlannedPrincipalCents + item.RemainingPrincipalCents
+		if startPrincipal > 0 {
+			item.PrincipalPaidBps = int(bankersRound(float64(item.PlannedPrincipalCents) * 10000 / float64(startPrincipal)))
 		}
 		for _, payment := range payments {
 			if payment.Date.Before(period.From) {

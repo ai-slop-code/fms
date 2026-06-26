@@ -78,7 +78,12 @@ func applyProductCreate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p 
 		return opsync.Reject("name is required")
 	}
 	bankCode := strDeref(p.BankCode)
-	if !bankExists(ctx, ac, bankCode) {
+	if kind == "mortgage" {
+		bankCode = strings.TrimSpace(bankCode)
+		if bankCode == "" {
+			return opsync.Reject("bank name is required")
+		}
+	} else if !bankExists(ctx, ac, bankCode) {
 		return opsync.Reject("unknown bank_code")
 	}
 	currency := strings.ToUpper(strDeref(p.Currency))
@@ -149,11 +154,17 @@ func applyProductUpdate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p 
 		args = append(args, strings.TrimSpace(*p.Name))
 	}
 	if p.BankCode != nil {
-		if !bankExists(ctx, ac, *p.BankCode) {
+		bankCode := *p.BankCode
+		if existingKind == "mortgage" {
+			bankCode = strings.TrimSpace(bankCode)
+			if bankCode == "" {
+				return opsync.Reject("bank name is required")
+			}
+		} else if !bankExists(ctx, ac, bankCode) {
 			return opsync.Reject("unknown bank_code")
 		}
 		sets = append(sets, "bank_code = ?")
-		args = append(args, *p.BankCode)
+		args = append(args, bankCode)
 	}
 	if p.IBAN != nil {
 		sets = append(sets, "iban = ?")

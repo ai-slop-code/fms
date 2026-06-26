@@ -1,0 +1,4 @@
+interface:
+  display_name: "FMS Implementation Workflow"
+  short_description: "Follow FMS project structure for implementation work"
+  default_prompt: "Use $fms-implementation-workflow to implement the requested FMS feature or fix while following project specs."

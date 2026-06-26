@@ -2,7 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useProductsStore, type ProductInput } from '@/stores/useProductsStore'
-import type { ProductRow } from '@/db/db'
+import { useLoansStore, type LoanTermInput } from '@/stores/useLoansStore'
+import type { LoanMethod, ProductRow } from '@/db/db'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiModal from '@/components/ui/UiModal.vue'
@@ -13,6 +14,7 @@ const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ saved: [uuid: string] }>()
 
 const store = useProductsStore()
+const loansStore = useLoansStore()
 const { banks } = storeToRefs(store)
 
 const kind = ref<'current' | 'credit_card' | 'loan' | 'mortgage'>('current')
@@ -24,6 +26,13 @@ const openingBalance = ref('0')
 const creditLimit = ref('0')
 const statementDay = ref('1')
 const dueDay = ref('15')
+const principal = ref('0')
+const annualRate = ref('')
+const termMonths = ref('240')
+const startDate = ref('')
+const fixUntil = ref('')
+const amortization = ref<LoanMethod>('annuity')
+const paymentDay = ref('1')
 const error = ref('')
 const submitting = ref(false)
 
@@ -38,6 +47,13 @@ const kindOptions = [
 
 const bankOptions = computed(() => banks.value.map((b) => ({ label: b.name, value: b.code })))
 
+const isMortgage = computed(() => kind.value === 'mortgage')
+
+const methodOptions = [
+  { label: 'Annuity (level payment)', value: 'annuity' },
+  { label: 'Linear (declining payment)', value: 'linear' },
+]
+
 function centsToInput(cents: number | null | undefined): string {
   return ((cents ?? 0) / 100).toFixed(2)
 }
@@ -45,6 +61,20 @@ function centsToInput(cents: number | null | undefined): string {
 function inputToCents(value: string | number): number {
   const n = Number(String(value).replace(',', '.'))
   return Math.round(n * 100)
+}
+
+function percentToBps(value: string): number {
+  return Math.round(Number(String(value).replace(',', '.')) * 100)
+}
+
+function today(): string {
+  return new Date().toISOString().slice(0, 10)
+}
+
+function sameDayNextYear(value: string): string {
+  const date = value ? new Date(value) : new Date()
+  date.setFullYear(date.getFullYear() + 1)
+  return date.toISOString().slice(0, 10)
 }
 
 function reset(): void {
@@ -58,6 +88,13 @@ function reset(): void {
   creditLimit.value = centsToInput(p?.credit_limit_cents)
   statementDay.value = String(p?.statement_day ?? 1)
   dueDay.value = String(p?.due_day ?? 15)
+  principal.value = '0'
+  annualRate.value = ''
+  termMonths.value = '240'
+  startDate.value = today()
+  fixUntil.value = sameDayNextYear(startDate.value)
+  amortization.value = 'annuity'
+  paymentDay.value = '1'
   error.value = ''
 }
 
@@ -67,7 +104,7 @@ watch(open, (value) => {
 
 function validate(): string {
   if (!name.value.trim()) return 'Name is required.'
-  if (!bankCode.value) return 'Bank is required.'
+  if (!bankCode.value.trim()) return 'Bank is required.'
   if (!/^[A-Za-z]{3}$/.test(currency.value)) return 'Currency must be a 3-letter code.'
   if (kind.value === 'credit_card') {
     const sd = Number(statementDay.value)
@@ -75,6 +112,18 @@ function validate(): string {
     if (!(sd >= 1 && sd <= 28)) return 'Statement day must be 1–28.'
     if (!(dd >= 1 && dd <= 28)) return 'Due day must be 1–28.'
     if (inputToCents(creditLimit.value) < 0) return 'Credit limit cannot be negative.'
+  }
+  if (!isEdit.value && isMortgage.value) {
+    if (inputToCents(principal.value) <= 0) return 'Principal must be greater than 0.'
+    const months = Number(termMonths.value)
+    if (!(Number.isInteger(months) && months > 0)) return 'Term must be a positive number of months.'
+    if (!startDate.value) return 'Start date is required.'
+    if (!fixUntil.value) return 'Fix until is required.'
+    if (startDate.value >= fixUntil.value) return 'Fix until must be after the start date.'
+    const day = Number(paymentDay.value)
+    if (!(day >= 1 && day <= 28)) return 'Payment day must be 1–28.'
+    if (String(annualRate.value).trim() === '') return 'Annual rate is required.'
+    if (percentToBps(annualRate.value) < 0) return 'Rate cannot be negative.'
   }
   return ''
 }
@@ -88,12 +137,13 @@ async function onSubmit(): Promise<void> {
   submitting.value = true
   try {
     const isCard = kind.value === 'credit_card'
+    const openingCents = isMortgage.value ? 0 : inputToCents(openingBalance.value)
     if (isEdit.value && props.product) {
       const patch: Partial<ProductInput> = {
         name: name.value.trim(),
-        bank_code: bankCode.value,
+        bank_code: bankCode.value.trim(),
         iban: iban.value.trim() || null,
-        opening_balance_cents: inputToCents(openingBalance.value),
+        opening_balance_cents: openingCents,
         credit_limit_cents: isCard ? inputToCents(creditLimit.value) : null,
         statement_day: isCard ? Number(statementDay.value) : null,
         due_day: isCard ? Number(dueDay.value) : null,
@@ -104,15 +154,33 @@ async function onSubmit(): Promise<void> {
       const input: ProductInput = {
         kind: kind.value,
         name: name.value.trim(),
-        bank_code: bankCode.value,
+        bank_code: bankCode.value.trim(),
         currency: currency.value.toUpperCase(),
         iban: iban.value.trim() || null,
-        opening_balance_cents: inputToCents(openingBalance.value),
+        opening_balance_cents: openingCents,
         credit_limit_cents: isCard ? inputToCents(creditLimit.value) : null,
         statement_day: isCard ? Number(statementDay.value) : null,
         due_day: isCard ? Number(dueDay.value) : null,
       }
       const uuid = await store.createProduct(input)
+      if (isMortgage.value) {
+        const term: LoanTermInput = {
+          product_uuid: uuid,
+          principal_cents: inputToCents(principal.value),
+          annual_rate_bps: null,
+          term_months: Number(termMonths.value),
+          start_date: startDate.value,
+          amortization: amortization.value,
+          payment_day: Number(paymentDay.value),
+        }
+        await loansStore.setTerm(term)
+        await loansStore.addRefix({
+          product_uuid: uuid,
+          from_date: startDate.value,
+          to_date: fixUntil.value,
+          annual_rate_bps: percentToBps(annualRate.value),
+        })
+      }
       emit('saved', uuid)
     }
     open.value = false
@@ -129,14 +197,24 @@ async function onSubmit(): Promise<void> {
     <form class="product-form" @submit.prevent="onSubmit">
       <UiSelect v-if="!isEdit" v-model="kind" label="Type" :options="kindOptions" />
       <UiInput v-model="name" label="Name" />
-      <UiSelect v-model="bankCode" label="Bank" :options="bankOptions" />
+      <UiInput v-if="isMortgage" v-model="bankCode" label="Bank name" />
+      <UiSelect v-else v-model="bankCode" label="Bank" :options="bankOptions" />
       <UiInput v-if="!isEdit" v-model="currency" label="Currency" />
       <UiInput v-model="iban" label="IBAN (optional)" />
-      <UiInput v-model="openingBalance" label="Opening balance" type="number" />
+      <UiInput v-if="!isMortgage" v-model="openingBalance" label="Opening balance" type="number" />
       <template v-if="kind === 'credit_card'">
         <UiInput v-model="creditLimit" label="Credit limit" type="number" />
         <UiInput v-model="statementDay" label="Statement day (1–28)" type="number" />
         <UiInput v-model="dueDay" label="Due day (1–28)" type="number" />
+      </template>
+      <template v-if="!isEdit && isMortgage">
+        <UiInput v-model="principal" label="Principal" type="number" />
+        <UiInput v-model="annualRate" label="Annual rate %" type="number" />
+        <UiInput v-model="termMonths" label="Term (months)" type="number" />
+        <UiInput v-model="startDate" label="Start date" type="date" />
+        <UiInput v-model="fixUntil" label="Fix until" type="date" />
+        <UiSelect v-model="amortization" label="Amortization" :options="methodOptions" />
+        <UiInput v-model="paymentDay" label="Payment day (1–28)" type="number" />
       </template>
       <p v-if="error" class="product-form__error">{{ error }}</p>
     </form>

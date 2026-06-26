@@ -69,7 +69,7 @@ const canCommit = computed(
 
 const summaryCounts = computed(() => ({
   ready: rows.value.filter(
-    (row) => !row.transaction_uuid && row.decision === 'import' && row.parse_warnings.length === 0,
+    (row) => !row.transaction_uuid && row.decision === 'import' && parseWarnings(row).length === 0,
   ).length,
   needsReview: rows.value.filter((row) => needsReview(row)).length,
   duplicates: rows.value.filter((row) => row.decision === 'duplicate').length,
@@ -82,7 +82,8 @@ const filteredRows = computed(() => {
       return rows.value.filter((row) => needsReview(row))
     case 'ready':
       return rows.value.filter(
-        (row) => !row.transaction_uuid && row.decision === 'import' && row.parse_warnings.length === 0,
+        (row) =>
+          !row.transaction_uuid && row.decision === 'import' && parseWarnings(row).length === 0,
       )
     case 'duplicates':
       return rows.value.filter((row) => row.decision === 'duplicate')
@@ -243,26 +244,31 @@ function amount(row: ImportRow): number {
 
 function reason(row: ImportRow): string {
   if (row.decision_reason) return row.decision_reason
-  if (row.parse_warnings.length > 0) return row.parse_warnings.join(', ')
+  const warnings = parseWarnings(row)
+  if (warnings.length > 0) return warnings.join(', ')
   return '—'
 }
 
+function parseWarnings(row: ImportRow): string[] {
+  return row.parse_warnings ?? []
+}
+
 function needsReview(row: ImportRow): boolean {
-  return row.decision === 'reject' || row.parse_warnings.length > 0
+  return row.decision === 'reject' || parseWarnings(row).length > 0
 }
 
 function statusLabel(row: ImportRow): string {
   if (row.transaction_uuid) return 'already imported'
   if (row.decision === 'reject') return 'needs review'
   if (row.decision === 'duplicate') return 'duplicate'
-  if (row.parse_warnings.length > 0) return 'warning'
+  if (parseWarnings(row).length > 0) return 'warning'
   return 'ready'
 }
 
 function statusVariant(row: ImportRow): 'success' | 'warning' | 'danger' | 'neutral' {
   if (row.transaction_uuid) return 'neutral'
   if (row.decision === 'reject') return 'danger'
-  if (row.decision === 'duplicate' || row.parse_warnings.length > 0) return 'warning'
+  if (row.decision === 'duplicate' || parseWarnings(row).length > 0) return 'warning'
   return 'success'
 }
 
@@ -295,14 +301,18 @@ async function saveCurrentRow(): Promise<void> {
   saving.value = true
   error.value = ''
   try {
-    const page = await patchTransactionImportRow(preview.value.run.uuid, editingRow.value.row_index, {
-      booked_at: editDate.value,
-      direction: editDirection.value,
-      amount_cents: inputToCents(editAmount.value),
-      counterparty: editCounterparty.value,
-      description: editDescription.value,
-      bank_tx_type: editBankTxType.value,
-    })
+    const page = await patchTransactionImportRow(
+      preview.value.run.uuid,
+      editingRow.value.row_index,
+      {
+        booked_at: editDate.value,
+        direction: editDirection.value,
+        amount_cents: inputToCents(editAmount.value),
+        counterparty: editCounterparty.value,
+        description: editDescription.value,
+        bank_tx_type: editBankTxType.value,
+      },
+    )
     applyRunPage(page)
     await loadHistory()
   } catch (err) {
@@ -394,7 +404,16 @@ async function resetRow(row: ImportRow): Promise<void> {
 
         <div class="import-modal__table-wrap">
           <UiTable
-            :columns="['Status', 'Date', 'Details', 'Amount', 'Currency', 'Bank data', 'Reason', 'Actions']"
+            :columns="[
+              'Status',
+              'Date',
+              'Details',
+              'Amount',
+              'Currency',
+              'Bank data',
+              'Reason',
+              'Actions',
+            ]"
           >
             <tr v-for="row in filteredRows" :key="row.row_index">
               <td>
@@ -428,8 +447,8 @@ async function resetRow(row: ImportRow): Promise<void> {
               <td>
                 <div class="import-modal__reason">
                   <span>{{ reason(row) }}</span>
-                  <span v-if="row.parse_warnings.length > 0" class="import-modal__muted">
-                    {{ row.parse_warnings.join(', ') }}
+                  <span v-if="parseWarnings(row).length > 0" class="import-modal__muted">
+                    {{ parseWarnings(row).join(', ') }}
                   </span>
                 </div>
               </td>
@@ -483,7 +502,9 @@ async function resetRow(row: ImportRow): Promise<void> {
           >
             <div>
               <strong>{{ run.file_name }}</strong>
-              <div class="import-modal__muted">{{ run.uploaded_at.slice(0, 10) }} · {{ run.pending_rows }} pending</div>
+              <div class="import-modal__muted">
+                {{ run.uploaded_at.slice(0, 10) }} · {{ run.pending_rows }} pending
+              </div>
             </div>
             <UiBadge
               :variant="

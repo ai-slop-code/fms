@@ -258,6 +258,15 @@ func TestBuildRefixOverview(t *testing.T) {
 	if overview[0].ActualPrincipalCents != 30_000 || overview[0].ActualInterestCents != 20_000 {
 		t.Fatalf("unexpected first actuals %+v", overview[0])
 	}
+	if overview[0].RemainingPrincipalCents <= 0 {
+		t.Fatalf("expected first remaining principal, got %+v", overview[0])
+	}
+	if overview[0].PrincipalPaidBps <= 0 || overview[0].PrincipalPaidBps >= 10000 {
+		t.Fatalf("unexpected first principal paid percent %+v", overview[0])
+	}
+	if overview[1].RemainingPrincipalCents >= overview[0].RemainingPrincipalCents {
+		t.Fatalf("remaining principal should decrease, got first=%d second=%d", overview[0].RemainingPrincipalCents, overview[1].RemainingPrincipalCents)
+	}
 	if overview[1].ActualPrincipalCents != 45_000 || overview[1].ActualInterestCents != 12_000 {
 		t.Fatalf("unexpected second actuals %+v", overview[1])
 	}

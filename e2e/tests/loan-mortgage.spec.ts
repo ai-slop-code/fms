@@ -52,26 +52,16 @@ test('an offline extra repayment lowers the outstanding balance and converges', 
   await page.getByRole('button', { name: 'Add product' }).click()
   await page.getByLabel('Type').selectOption('mortgage')
   await page.getByLabel('Name').fill(mortgageName)
-  await page.getByRole('button', { name: 'Save' }).click()
-
-  await openMortgage(page)
-
-  // Set the loan term (a past start date so part of the term has elapsed).
-  await page.getByRole('button', { name: 'Set term' }).click()
+  await page.getByLabel('Bank name').fill('E2E Mortgage Bank')
   await page.getByLabel('Principal').fill('100000')
-  await page.getByLabel('Annual rate % (optional for mortgages)').fill('3')
+  await page.getByLabel('Annual rate %').fill('3')
   await page.getByLabel('Term (months)').fill('240')
   await page.getByLabel('Start date').fill('2020-01-01')
+  await page.getByLabel('Fix until').fill('2030-01-01')
   await page.getByLabel('Payment day (1–28)').fill('1')
   await page.getByRole('button', { name: 'Save' }).click()
 
-  // Add a refix period covering the fixed window.
-  await page.getByRole('button', { name: 'Add refix' }).click()
-  const refixDialog = page.getByRole('dialog')
-  await refixDialog.getByLabel('From date').fill('2020-01-01')
-  await refixDialog.getByLabel('To date').fill('2030-01-01')
-  await refixDialog.getByLabel('Annual rate %').fill('3')
-  await refixDialog.getByRole('button', { name: 'Save' }).click()
+  await openMortgage(page)
 
   // Let the loan ops push, then reload so the schedule computes server-side.
   await expect(page.getByText('idle')).toBeVisible({ timeout: 60_000 })

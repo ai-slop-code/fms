@@ -17,7 +17,7 @@ const (
 
 // devInsecureMasterKey is a fixed, well-known key used only in development when
 // FMS_MASTER_KEY is absent. It must never be used in production.
-const devInsecureMasterKey = "ZGV2LWluc2VjdXJlLW1hc3Rlci1rZXktMzJieXRlcyEhMTI="
+const devInsecureMasterKey = "7DnZRLvMsFeC+ZowBDp+bsmUWTUDBGfyE3o7E/I3hu8="
 
 // Config holds all runtime configuration, parsed once at startup.
 type Config struct {

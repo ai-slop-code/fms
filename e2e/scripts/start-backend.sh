@@ -15,8 +15,8 @@ export FMS_HTTP_ADDR="${FMS_HTTP_ADDR:-:8080}"
 # from a clean slate every run.
 export FMS_DATA_DIR="${FMS_DATA_DIR:-$(mktemp -d -t fms-e2e-data)}"
 
-# The development default master key is unusable (wrong length), so supply a
-# valid, well-known 32-byte key for e2e. This is NOT a production secret.
+# Supply the same valid, well-known development-only key used by the app by
+# default. This keeps e2e isolated while remaining explicit. NOT a production secret.
 export FMS_MASTER_KEY="${FMS_MASTER_KEY:-7DnZRLvMsFeC+ZowBDp+bsmUWTUDBGfyE3o7E/I3hu8=}"
 
 exec go run ./cmd/fms

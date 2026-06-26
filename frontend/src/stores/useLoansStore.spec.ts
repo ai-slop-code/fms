@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/sync/engine', () => ({ triggerAfterWrite: vi.fn() }))
 vi.mock('@/api/loans', () => ({ fetchLoanSchedule: vi.fn() }))
 
+import { ApiRequestError } from '@/api/http'
 import { db } from '@/db/db'
 import { registerDomainProjectors } from '@/sync/projectors'
 import { clearProjectors, getProjector } from '@/sync/registry'
@@ -142,5 +143,56 @@ describe('useLoansStore', () => {
     cached = store.scheduleFor('m1')
     expect(cached?.stale).toBe(true)
     expect(cached?.schedule.summary.monthly_payment_cents).toBe(63265)
+  })
+
+  it('loadSchedule stores server errors instead of labeling them offline', async () => {
+    const store = useLoansStore()
+
+    vi.mocked(fetchLoanSchedule).mockRejectedValueOnce(
+      new ApiRequestError('loan term not found', 404),
+    )
+    await store.loadSchedule('m1')
+
+    expect(store.scheduleFor('m1')).toBeUndefined()
+    expect(store.scheduleErrors.m1).toBe('loan term not found')
+  })
+
+  it('loadSchedule falls back to a local schedule when the local term exists', async () => {
+    const store = useLoansStore()
+    await db.loan_terms.put({
+      uuid: 't1',
+      product_uuid: 'm1',
+      principal_cents: 1420920,
+      annual_rate_bps: 89,
+      term_months: 72,
+      start_date: '2023-05-10',
+      amortization: 'annuity',
+      payment_day: 10,
+      deleted: 0,
+      updated_at: '2026-01-01T00:00:00Z',
+    })
+    await db.loan_refix_periods.put({
+      uuid: 'r1',
+      product_uuid: 'm1',
+      from_date: '2026-05-10',
+      to_date: '2029-05-10',
+      annual_rate_bps: 309,
+      deleted: 0,
+      updated_at: '2026-01-01T00:00:00Z',
+    })
+    vi.mocked(fetchLoanSchedule).mockRejectedValueOnce(
+      new ApiRequestError('loan term not found', 404),
+    )
+
+    await store.loadSchedule('m1')
+
+    const cached = store.scheduleFor('m1')
+    expect(cached?.stale).toBe(true)
+    expect(cached?.schedule.summary.original_principal_cents).toBe(1420920)
+    expect(cached?.schedule.refix_overview?.[0].from_date).toBe('2023-05-10')
+    expect(cached?.schedule.refix_overview?.[1].from_date).toBe('2026-05-10')
+    expect(cached?.schedule.refix_overview?.[0].remaining_principal_cents).toBeGreaterThan(0)
+    expect(cached?.schedule.refix_overview?.[0].principal_paid_bps).toBeGreaterThan(0)
+    expect(store.scheduleErrors.m1).toBeUndefined()
   })
 })

@@ -130,6 +130,24 @@ func TestProductApplierCreate(t *testing.T) {
 	}
 }
 
+func TestProductApplierCreateMortgageWithFreeTextBank(t *testing.T) {
+	db := newTenantDB(t)
+	reg := newRegistry()
+	ctx := context.Background()
+
+	mustAccept(t, push(t, db, reg, op("product", "m1", opsync.OpCreate, map[string]any{
+		"kind": "mortgage", "name": "Home", "bank_code": "My Local Bank", "currency": "EUR",
+	})))
+
+	got, err := store.NewStore(db).GetProduct(ctx, "m1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.BankCode != "My Local Bank" || got.OpeningBalanceCents != 0 {
+		t.Fatalf("unexpected mortgage product %+v", got)
+	}
+}
+
 func TestProductApplierRejections(t *testing.T) {
 	db := newTenantDB(t)
 	reg := newRegistry()
@@ -246,22 +264,22 @@ func TestTransactionApplierPreservesImportedFields(t *testing.T) {
 
 	mustAccept(t, push(t, db, reg, op("product", "p1", opsync.OpCreate, currentProduct())))
 	mustAccept(t, push(t, db, reg, op("transaction", "imp1", opsync.OpCreate, map[string]any{
-		"product_uuid": "p1",
-		"booked_at": "2026-01-01T10:00:00Z",
-		"value_date": "2026-01-02T10:00:00Z",
-		"direction": "out",
-		"amount_cents": 2500,
-		"currency": "EUR",
-		"status": "posted",
-		"counterparty": "Utility Company",
-		"description": "Imported statement row",
-		"fee_cents": 15,
+		"product_uuid":  "p1",
+		"booked_at":     "2026-01-01T10:00:00Z",
+		"value_date":    "2026-01-02T10:00:00Z",
+		"direction":     "out",
+		"amount_cents":  2500,
+		"currency":      "EUR",
+		"status":        "posted",
+		"counterparty":  "Utility Company",
+		"description":   "Imported statement row",
+		"fee_cents":     15,
 		"balance_cents": 100000,
 		"bank_category": "Bills",
-		"bank_tx_type": "SEPA",
-		"external_ref": "RF123",
-		"dedup_hash": "hash-1",
-		"source": "import",
+		"bank_tx_type":  "SEPA",
+		"external_ref":  "RF123",
+		"dedup_hash":    "hash-1",
+		"source":        "import",
 	})))
 
 	got, err := store.NewStore(db).GetTransaction(ctx, "imp1")
@@ -289,11 +307,11 @@ func TestTransactionApplierPreservesImportedFields(t *testing.T) {
 
 	mustReject(t, push(t, db, reg, op("transaction", "bad-import", opsync.OpCreate, map[string]any{
 		"product_uuid": "p1",
-		"booked_at": "2026-01-01T10:00:00Z",
-		"direction": "out",
+		"booked_at":    "2026-01-01T10:00:00Z",
+		"direction":    "out",
 		"amount_cents": 100,
-		"currency": "EUR",
-		"source": "other",
+		"currency":     "EUR",
+		"source":       "other",
 	})))
 }
 

@@ -12,6 +12,8 @@ import { appendOp } from '@/sync/outbox'
 import { recordSnapshot } from '@/sync/projectors'
 import { triggerAfterWrite } from '@/sync/engine'
 import { fetchLoanSchedule, type LoanSchedule } from '@/api/loans'
+import { ApiRequestError } from '@/api/http'
+import { buildLocalLoanSchedule } from '@/lib/loanSchedule'
 
 export interface LoanTermInput {
   product_uuid: string
@@ -59,6 +61,7 @@ export const useLoansStore = defineStore('loans', () => {
   const terms = ref<LoanTermRow[]>([])
   const refixes = ref<RefixPeriodRow[]>([])
   const schedules = ref<Record<string, CachedSchedule>>({})
+  const scheduleErrors = ref<Record<string, string>>({})
   let termsSub: Subscription | null = null
   let refixesSub: Subscription | null = null
 
@@ -221,8 +224,46 @@ export const useLoansStore = defineStore('loans', () => {
         ...schedules.value,
         [productUUID]: { schedule, computedAt: new Date().toISOString(), stale: false },
       }
-    } catch {
+      scheduleErrors.value = Object.fromEntries(
+        Object.entries(scheduleErrors.value).filter(([uuid]) => uuid !== productUUID),
+      )
+    } catch (error) {
       const cached = schedules.value[productUUID]
+      const localTerm = await db.loan_terms
+        .where('product_uuid')
+        .equals(productUUID)
+        .filter((row) => row.deleted === 0)
+        .first()
+      if (localTerm) {
+        const [localRefixes, localPayments] = await Promise.all([
+          db.loan_refix_periods
+            .where('product_uuid')
+            .equals(productUUID)
+            .filter((row) => row.deleted === 0)
+            .sortBy('from_date'),
+          db.transactions
+            .where('product_uuid')
+            .equals(productUUID)
+            .filter((row) => row.deleted === 0 && !!row.loan_payment_type)
+            .toArray(),
+        ])
+        const schedule = buildLocalLoanSchedule(localTerm, localRefixes, localPayments)
+        schedules.value = {
+          ...schedules.value,
+          [productUUID]: { schedule, computedAt: new Date().toISOString(), stale: true },
+        }
+        scheduleErrors.value = Object.fromEntries(
+          Object.entries(scheduleErrors.value).filter(([uuid]) => uuid !== productUUID),
+        )
+        return
+      }
+      if (error instanceof ApiRequestError && error.status !== 0) {
+        scheduleErrors.value = {
+          ...scheduleErrors.value,
+          [productUUID]: error.message,
+        }
+        return
+      }
       if (cached) {
         schedules.value = {
           ...schedules.value,
@@ -238,6 +279,7 @@ export const useLoansStore = defineStore('loans', () => {
     terms,
     refixes,
     schedules,
+    scheduleErrors,
     loanProducts,
     start,
     stop,

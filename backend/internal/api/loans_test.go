@@ -147,6 +147,53 @@ func TestGetLoanSchedule(t *testing.T) {
 	if len(resp.RefixOverview) != 2 {
 		t.Fatalf("refix overview length = %d, want 2", len(resp.RefixOverview))
 	}
+	if resp.RefixOverview[0].RemainingPrincipalCents <= 0 {
+		t.Fatalf("expected remaining principal in refix overview, got %+v", resp.RefixOverview[0])
+	}
+	if resp.RefixOverview[0].PrincipalPaidBps <= 0 {
+		t.Fatalf("expected principal paid percent in refix overview, got %+v", resp.RefixOverview[0])
+	}
+}
+
+func TestGetLoanScheduleIncludesInitialRatePeriodInRefixOverview(t *testing.T) {
+	s := newLoanTestServer(t)
+	cookie := loginForLoans(t, s)
+
+	pushOps(t, s, cookie,
+		opMap("o1", "product", "m1", "create", map[string]any{
+			"kind": "mortgage", "name": "Home", "bank_code": "slsp", "currency": "EUR",
+		}),
+		opMap("o2", "loan_term", "t1", "create", map[string]any{
+			"product_uuid": "m1", "principal_cents": 1420920, "annual_rate_bps": 89,
+			"term_months": 72, "start_date": "2023-05-10", "amortization": "annuity", "payment_day": 10,
+		}),
+		opMap("o3", "loan_refix", "r1", "create", map[string]any{
+			"product_uuid": "m1", "from_date": "2026-05-10", "to_date": "2029-05-10", "annual_rate_bps": 309,
+		}),
+	)
+
+	rr := doJSON(t, s, http.MethodGet, "/api/loans/m1/schedule", nil, cookie)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("schedule: got %d (%s)", rr.Code, rr.Body.String())
+	}
+	var resp struct {
+		RefixOverview []loan.RefixOverview `json:"refix_overview"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode schedule: %v", err)
+	}
+	if len(resp.RefixOverview) != 2 {
+		t.Fatalf("refix overview length = %d, want 2", len(resp.RefixOverview))
+	}
+	if got := resp.RefixOverview[0]; got.FromDate.Format("2006-01-02") != "2023-05-10" || got.ToDate.Format("2006-01-02") != "2026-05-10" || got.AnnualRateBps != 89 {
+		t.Fatalf("unexpected initial overview %+v", got)
+	}
+	if got := resp.RefixOverview[1]; got.FromDate.Format("2006-01-02") != "2026-05-10" || got.ToDate.Format("2006-01-02") != "2029-05-10" || got.AnnualRateBps != 309 {
+		t.Fatalf("unexpected refix overview %+v", got)
+	}
+	if resp.RefixOverview[0].MonthsInEffect == 0 {
+		t.Fatalf("expected initial overview months, got %+v", resp.RefixOverview[0])
+	}
 }
 
 func TestGetLoanScheduleNotFound(t *testing.T) {

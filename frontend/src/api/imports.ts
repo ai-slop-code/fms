@@ -59,7 +59,7 @@ export interface ImportRow {
   dedup_strength: 'strong' | 'none'
   decision: 'import' | 'duplicate' | 'reject'
   decision_reason?: string | null
-  parse_warnings: string[]
+  parse_warnings: string[] | null
   edited_fields?: Record<string, unknown>
   edited_at?: string | null
   validated_at?: string | null
@@ -126,13 +126,19 @@ export function patchTransactionImportRow(
   rowIndex: number,
   patch: ImportRowPatch,
 ): Promise<ImportRunPage> {
-  return api<ImportRunPage>(`/imports/transactions/${encodeURIComponent(runUuid)}/rows/${rowIndex}`, {
-    method: 'PATCH',
-    body: JSON.stringify(patch),
-  })
+  return api<ImportRunPage>(
+    `/imports/transactions/${encodeURIComponent(runUuid)}/rows/${rowIndex}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    },
+  )
 }
 
-export function resetTransactionImportRow(runUuid: string, rowIndex: number): Promise<ImportRunPage> {
+export function resetTransactionImportRow(
+  runUuid: string,
+  rowIndex: number,
+): Promise<ImportRunPage> {
   return api<ImportRunPage>(
     `/imports/transactions/${encodeURIComponent(runUuid)}/rows/${rowIndex}/reset`,
     {

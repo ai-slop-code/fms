@@ -14,13 +14,14 @@ import UiEmptyState from '@/components/ui/UiEmptyState.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiModal from '@/components/ui/UiModal.vue'
 import UiMoney from '@/components/ui/UiMoney.vue'
+import UiSelect from '@/components/ui/UiSelect.vue'
 import UiTable from '@/components/ui/UiTable.vue'
 
 const route = useRoute()
 const router = useRouter()
 const productsStore = useProductsStore()
 const loansStore = useLoansStore()
-const { schedules } = storeToRefs(loansStore)
+const { schedules, scheduleErrors } = storeToRefs(loansStore)
 
 const productUuid = computed(() => String(route.params.uuid))
 const product = computed(() => productsStore.getProduct(productUuid.value))
@@ -30,8 +31,31 @@ const cached = computed(() => schedules.value[productUuid.value])
 const summary = computed(() => cached.value?.schedule.summary)
 const rows = computed(() => cached.value?.schedule.rows ?? [])
 const refixOverview = computed(() => cached.value?.schedule.refix_overview ?? [])
+const scheduleError = computed(() => scheduleErrors.value[productUuid.value])
 const isMortgage = computed(() => product.value?.kind === 'mortgage')
 const currency = computed(() => product.value?.currency ?? 'EUR')
+
+const refixOverviewSummary = computed(() => {
+  const loanSummary = summary.value
+  if (!loanSummary || refixOverview.value.length === 0) return null
+  return refixOverview.value.reduce(
+    (totals, row) => {
+      totals.planned_principal_cents += row.planned_principal_cents
+      totals.planned_interest_cents += row.planned_interest_cents
+      totals.actual_principal_cents += row.actual_principal_cents
+      totals.actual_interest_cents += row.actual_interest_cents
+      return totals
+    },
+    {
+      average_rate_bps: loanSummary.average_rate_bps,
+      planned_principal_cents: 0,
+      planned_interest_cents: 0,
+      remaining_principal_cents: loanSummary.current_outstanding_cents,
+      actual_principal_cents: 0,
+      actual_interest_cents: 0,
+    },
+  )
+})
 
 const payments = ref<TransactionRow[]>([])
 let paySub: Subscription | null = null
@@ -113,7 +137,11 @@ const editingRefix = ref<RefixPeriodRow | null>(null)
 
 function openAddRefix(): void {
   editingRefix.value = null
-  refixFrom.value = ''
+  const previous = refixes.value.reduce<RefixPeriodRow | null>((latest, item) => {
+    if (!latest || item.to_date > latest.to_date) return item
+    return latest
+  }, null)
+  refixFrom.value = previous?.to_date.slice(0, 10) ?? ''
   refixTo.value = ''
   refixRate.value = ''
   refixError.value = ''
@@ -172,16 +200,19 @@ async function removeRefix(r: RefixPeriodRow): Promise<void> {
 
 // --- Payment recording state ---
 const payDate = ref('')
-const payPrincipal = ref('0')
-const payInterest = ref('0')
-const payExtra = ref(false)
+const payType = ref<'scheduled' | 'extra'>('scheduled')
+const payAmount = ref('0')
 const payError = ref('')
+const paymentTypeOptions = [
+  { label: 'Regular scheduled payment', value: 'scheduled' },
+  { label: 'Extra down payment', value: 'extra' },
+]
 
 function openPayment(): void {
-  payDate.value = new Date().toISOString().slice(0, 10)
-  payPrincipal.value = '0'
-  payInterest.value = '0'
-  payExtra.value = false
+  const nextDate = summary.value?.next_installment_date
+  payDate.value = nextDate ? nextDate.slice(0, 10) : new Date().toISOString().slice(0, 10)
+  payType.value = 'scheduled'
+  payAmount.value = ((summary.value?.monthly_payment_cents ?? 0) / 100).toFixed(2)
   payError.value = ''
   showPaymentForm.value = true
 }
@@ -190,27 +221,42 @@ function cents(value: string): number {
   return Math.round(Number(String(value).replace(',', '.')) * 100)
 }
 
+function scheduledSplit(amount: number, date: string): { principal: number; interest: number } | null {
+  const row = rows.value.find((candidate) => candidate.date.slice(0, 10) >= date)
+  if (!row) return null
+  const interest = Math.min(row.interest_cents, amount)
+  return {
+    principal: amount - interest,
+    interest,
+  }
+}
+
 async function savePayment(): Promise<void> {
-  const principal = cents(payPrincipal.value)
-  const interest = payExtra.value ? 0 : cents(payInterest.value)
-  if (principal <= 0) {
-    payError.value = 'Principal must be greater than 0.'
+  if (!payDate.value) {
+    payError.value = 'Date is required.'
     return
   }
-  if (interest < 0) {
-    payError.value = 'Interest cannot be negative.'
+  const amount = cents(payAmount.value)
+  if (amount <= 0) {
+    payError.value = 'Amount must be greater than 0.'
+    return
+  }
+  const split =
+    payType.value === 'extra' ? { principal: amount, interest: 0 } : scheduledSplit(amount, payDate.value)
+  if (!split) {
+    payError.value = 'A schedule is required to record a regular payment.'
     return
   }
   const input: PaymentInput = {
     product_uuid: productUuid.value,
     booked_at: new Date(payDate.value).toISOString(),
     currency: currency.value,
-    amount_cents: principal + interest,
-    principal_cents: principal,
-    interest_cents: interest,
+    amount_cents: amount,
+    principal_cents: split.principal,
+    interest_cents: split.interest,
   }
   try {
-    if (payExtra.value) {
+    if (payType.value === 'extra') {
       await loansStore.recordExtraPayment(input)
     } else {
       await loansStore.recordPayment(input)
@@ -248,6 +294,9 @@ async function savePayment(): Promise<void> {
     <template v-else>
       <p v-if="cached?.stale" class="loan__stale">
         Showing schedule computed {{ fmtDate(cached.computedAt) }} (offline — reconnect to refresh).
+      </p>
+      <p v-else-if="scheduleError" class="loan__stale">
+        {{ scheduleError }}
       </p>
       <p v-else-if="!summary" class="loan__stale">
         Schedule unavailable offline. Reconnect to compute it.
@@ -351,7 +400,7 @@ async function savePayment(): Promise<void> {
         />
         <UiTable
           v-else
-          :columns="['From', 'To', 'Rate', 'Months', 'Scheduled payment', 'Planned principal', 'Planned interest', 'Actual principal', 'Actual interest']"
+          :columns="['From', 'To', 'Rate', 'Months', 'Scheduled payment', 'Planned principal', 'Planned interest', 'Principal left / paid', 'Actual principal', 'Actual interest']"
         >
           <tr
             v-for="row in refixOverview"
@@ -365,8 +414,24 @@ async function savePayment(): Promise<void> {
             <td><UiMoney :amount-cents="row.scheduled_payment_cents" :currency="currency" /></td>
             <td><UiMoney :amount-cents="row.planned_principal_cents" :currency="currency" /></td>
             <td><UiMoney :amount-cents="row.planned_interest_cents" :currency="currency" /></td>
+            <td>
+              <UiMoney :amount-cents="row.remaining_principal_cents" :currency="currency" />
+              <span class="loan__muted">({{ pct(row.principal_paid_bps) }})</span>
+            </td>
             <td><UiMoney :amount-cents="row.actual_principal_cents" :currency="currency" /></td>
             <td><UiMoney :amount-cents="row.actual_interest_cents" :currency="currency" /></td>
+          </tr>
+          <tr v-if="refixOverviewSummary" class="loan__overview-row--summary">
+            <td>Summary</td>
+            <td>Paid so far</td>
+            <td>{{ pct(refixOverviewSummary.average_rate_bps) }}</td>
+            <td>&mdash;</td>
+            <td>&mdash;</td>
+            <td><UiMoney :amount-cents="refixOverviewSummary.planned_principal_cents" :currency="currency" /></td>
+            <td><UiMoney :amount-cents="refixOverviewSummary.planned_interest_cents" :currency="currency" /></td>
+            <td><UiMoney :amount-cents="refixOverviewSummary.remaining_principal_cents" :currency="currency" /></td>
+            <td><UiMoney :amount-cents="refixOverviewSummary.actual_principal_cents" :currency="currency" /></td>
+            <td><UiMoney :amount-cents="refixOverviewSummary.actual_interest_cents" :currency="currency" /></td>
           </tr>
         </UiTable>
       </section>
@@ -420,12 +485,8 @@ async function savePayment(): Promise<void> {
     <UiModal v-model:open="showPaymentForm" title="Record payment">
       <form class="loan-modal" @submit.prevent="savePayment">
         <UiInput v-model="payDate" label="Date" type="date" />
-        <label class="loan-modal__check">
-          <input v-model="payExtra" type="checkbox" />
-          <span>Extra repayment (all principal)</span>
-        </label>
-        <UiInput v-model="payPrincipal" label="Principal" type="number" />
-        <UiInput v-if="!payExtra" v-model="payInterest" label="Interest" type="number" />
+        <UiSelect v-model="payType" label="Payment type" :options="paymentTypeOptions" />
+        <UiInput v-model="payAmount" label="Amount" type="number" />
         <p v-if="payError" class="loan-modal__error">{{ payError }}</p>
       </form>
       <template #footer>
@@ -574,6 +635,15 @@ async function savePayment(): Promise<void> {
   background: color-mix(in srgb, var(--color-success) 8%, transparent);
 }
 
+.loan__overview-row--summary {
+  font-weight: 600;
+}
+
+.loan__muted {
+  color: var(--color-text-muted);
+  margin-left: var(--space-1);
+}
+
 .loan-modal {
   display: flex;
   flex-direction: column;
@@ -586,10 +656,4 @@ async function savePayment(): Promise<void> {
   font-size: var(--text-sm);
 }
 
-.loan-modal__check {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-sm);
-}
 </style>

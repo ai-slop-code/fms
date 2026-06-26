@@ -76,7 +76,7 @@ func (s *Server) getLoanSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	summary.CurrentRefixEndDate = currentRefixEndDate(refixes, time.Now().UTC())
-	refixOverview, err := buildRefixOverview(refixes, allPayments, rows)
+	refixOverview, err := buildRefixOverview(inputs.Rates, allPayments, rows)
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, err.Error())
 		return
@@ -119,23 +119,11 @@ func currentRefixEndDate(refixes []store.RefixPeriod, asOf time.Time) *time.Time
 	return nil
 }
 
-func buildRefixOverview(refixes []store.RefixPeriod, payments []store.LoanPayment, rows []loan.ScheduleRow) ([]loan.RefixOverview, error) {
-	if len(refixes) == 0 {
+func buildRefixOverview(ratePeriods []loan.RatePeriod, payments []store.LoanPayment, rows []loan.ScheduleRow) ([]loan.RefixOverview, error) {
+	if len(ratePeriods) == 0 {
 		return nil, nil
 	}
-	ratePeriods := make([]loan.RatePeriod, 0, len(refixes))
 	actual := make([]loan.ActualPayment, 0, len(payments))
-	for _, refix := range refixes {
-		from, err := parseLoanDate(refix.FromDate)
-		if err != nil {
-			return nil, errors.New("invalid refix from_date")
-		}
-		to, err := parseLoanDate(refix.ToDate)
-		if err != nil {
-			return nil, errors.New("invalid refix to_date")
-		}
-		ratePeriods = append(ratePeriods, loan.RatePeriod{From: from, To: to, AnnualRateBps: refix.AnnualRateBps})
-	}
 	for _, payment := range payments {
 		date, err := parseLoanDate(payment.BookedAt)
 		if err != nil {

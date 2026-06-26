@@ -33,6 +33,8 @@ export interface RefixOverviewRow {
   scheduled_payment_cents: number
   planned_principal_cents: number
   planned_interest_cents: number
+  remaining_principal_cents: number
+  principal_paid_bps: number
   actual_principal_cents: number
   actual_interest_cents: number
 }

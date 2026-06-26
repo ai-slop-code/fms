@@ -8,7 +8,7 @@ defineProps<{
   disabled?: boolean
 }>()
 
-const model = defineModel<string>({ default: '' })
+const model = defineModel<string | number>({ default: '' })
 </script>
 
 <template>

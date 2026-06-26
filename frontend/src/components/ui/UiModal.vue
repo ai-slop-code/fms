@@ -5,7 +5,7 @@ const open = defineModel<boolean>('open', { default: false })
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="ui-modal" @click.self="open = false">
+    <div v-show="open" class="ui-modal" :aria-hidden="!open" @click.self="open = false">
       <div
         class="ui-modal__panel"
         :class="{ 'ui-modal__panel--wide': props.wide }"

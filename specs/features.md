@@ -30,3 +30,4 @@ When implementing a new feature:
 | Transaction file imports | [07-transaction-file-imports.md](./07-transaction-file-imports.md) | ✅ |
 | Import repair & debt overview | [08-import-repair-and-debt-overview.md](./08-import-repair-and-debt-overview.md) | ✅ |
 | Mortgage refix history overview | [06-loans-and-mortgages.md](./06-loans-and-mortgages.md) | ✅ |
+| Savings | [09-savings.md](./09-savings.md) | |

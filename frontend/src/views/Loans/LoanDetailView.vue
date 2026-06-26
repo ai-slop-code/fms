@@ -223,7 +223,10 @@ function cents(value: string): number {
   return Math.round(Number(String(value).replace(',', '.')) * 100)
 }
 
-function scheduledSplit(amount: number, date: string): { principal: number; interest: number } | null {
+function scheduledSplit(
+  amount: number,
+  date: string,
+): { principal: number; interest: number } | null {
   const row = rows.value.find((candidate) => candidate.date.slice(0, 10) >= date)
   if (!row) return null
   const interest = Math.min(row.interest_cents, amount)
@@ -244,7 +247,9 @@ async function savePayment(): Promise<void> {
     return
   }
   const split =
-    payType.value === 'extra' ? { principal: amount, interest: 0 } : scheduledSplit(amount, payDate.value)
+    payType.value === 'extra'
+      ? { principal: amount, interest: 0 }
+      : scheduledSplit(amount, payDate.value)
   if (!split) {
     payError.value = 'A schedule is required to record a regular payment.'
     return
@@ -414,12 +419,25 @@ async function savePayment(): Promise<void> {
         />
         <UiTable
           v-else
-          :columns="['From', 'To', 'Rate', 'Months', 'Scheduled payment', 'Planned principal', 'Planned interest', 'Principal left / paid', 'Actual principal', 'Actual interest']"
+          :columns="[
+            'From',
+            'To',
+            'Rate',
+            'Months',
+            'Scheduled payment',
+            'Planned principal',
+            'Planned interest',
+            'Principal left / paid',
+            'Actual principal',
+            'Actual interest',
+          ]"
         >
           <tr
             v-for="row in refixOverview"
             :key="`${row.from_date}-${row.to_date}`"
-            :class="{ 'loan__overview-row--current': isCurrentOverviewRow(row.from_date, row.to_date) }"
+            :class="{
+              'loan__overview-row--current': isCurrentOverviewRow(row.from_date, row.to_date),
+            }"
           >
             <td>{{ fmtDate(row.from_date) }}</td>
             <td>{{ fmtDate(row.to_date) }}</td>
@@ -441,11 +459,36 @@ async function savePayment(): Promise<void> {
             <td>{{ pct(refixOverviewSummary.average_rate_bps) }}</td>
             <td>&mdash;</td>
             <td>&mdash;</td>
-            <td><UiMoney :amount-cents="refixOverviewSummary.planned_principal_cents" :currency="currency" /></td>
-            <td><UiMoney :amount-cents="refixOverviewSummary.planned_interest_cents" :currency="currency" /></td>
-            <td><UiMoney :amount-cents="refixOverviewSummary.remaining_principal_cents" :currency="currency" /></td>
-            <td><UiMoney :amount-cents="refixOverviewSummary.actual_principal_cents" :currency="currency" /></td>
-            <td><UiMoney :amount-cents="refixOverviewSummary.actual_interest_cents" :currency="currency" /></td>
+            <td>
+              <UiMoney
+                :amount-cents="refixOverviewSummary.planned_principal_cents"
+                :currency="currency"
+              />
+            </td>
+            <td>
+              <UiMoney
+                :amount-cents="refixOverviewSummary.planned_interest_cents"
+                :currency="currency"
+              />
+            </td>
+            <td>
+              <UiMoney
+                :amount-cents="refixOverviewSummary.remaining_principal_cents"
+                :currency="currency"
+              />
+            </td>
+            <td>
+              <UiMoney
+                :amount-cents="refixOverviewSummary.actual_principal_cents"
+                :currency="currency"
+              />
+            </td>
+            <td>
+              <UiMoney
+                :amount-cents="refixOverviewSummary.actual_interest_cents"
+                :currency="currency"
+              />
+            </td>
           </tr>
         </UiTable>
       </section>
@@ -678,5 +721,4 @@ async function savePayment(): Promise<void> {
   color: var(--color-danger);
   font-size: var(--text-sm);
 }
-
 </style>

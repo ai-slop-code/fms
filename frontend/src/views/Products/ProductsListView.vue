@@ -5,6 +5,7 @@ import { liveQuery, type Subscription } from 'dexie'
 import { useRouter } from 'vue-router'
 import { useProductsStore } from '@/stores/useProductsStore'
 import { useLoansStore } from '@/stores/useLoansStore'
+import { useSavingsStore } from '@/stores/useSavingsStore'
 import { db, type ProductRow, type TransactionRow } from '@/db/db'
 import { computeProductBalance } from '@/composables/useProductBalance'
 import { computeCreditCardSummary } from '@/composables/useCreditCardSummary'
@@ -17,8 +18,9 @@ import UiMoney from '@/components/ui/UiMoney.vue'
 
 const store = useProductsStore()
 const loansStore = useLoansStore()
+const savingsStore = useSavingsStore()
 const router = useRouter()
-const { currentAccounts, creditCards, loans, mortgages } = storeToRefs(store)
+const { currentAccounts, creditCards, loans, mortgages, savingsProducts } = storeToRefs(store)
 const { schedules } = storeToRefs(loansStore)
 
 const showForm = ref(false)
@@ -28,6 +30,7 @@ let txSub: Subscription | null = null
 onMounted(async () => {
   store.start()
   loansStore.start()
+  savingsStore.start()
   await store.loadBanks()
   txSub = liveQuery(() => db.transactions.where('deleted').equals(0).toArray()).subscribe(
     (rows) => {
@@ -60,7 +63,8 @@ const hasProducts = computed(
     currentAccounts.value.length > 0 ||
     creditCards.value.length > 0 ||
     loans.value.length > 0 ||
-    mortgages.value.length > 0,
+    mortgages.value.length > 0 ||
+    savingsProducts.value.length > 0,
 )
 
 const debtProducts = computed(() => [...loans.value, ...mortgages.value])
@@ -81,6 +85,10 @@ function open(uuid: string): void {
 
 function openLoan(uuid: string): void {
   void router.push(`/loans/${uuid}`)
+}
+
+function openSavings(uuid: string): void {
+  void router.push(`/savings/${uuid}`)
 }
 
 function debtSummary(uuid: string) {
@@ -129,6 +137,31 @@ function fmtDate(value?: string | null): string {
           <div class="products__credit">
             <UiBadge variant="neutral">Available</UiBadge>
             <UiMoney :amount-cents="availableCredit(p)" :currency="p.currency" />
+          </div>
+        </UiCard>
+      </div>
+    </section>
+
+    <section v-if="savingsProducts.length" class="products__group">
+      <h2 class="products__group-title">Savings</h2>
+      <div class="products__grid">
+        <UiCard v-for="p in savingsProducts" :key="p.uuid" :title="p.name">
+          <button class="products__row" @click="openSavings(p.uuid)">
+            <span class="products__bank">{{ p.bank_code }}</span>
+            <UiMoney :amount-cents="balanceCents(p)" :currency="p.currency" colored />
+          </button>
+          <div class="products__debt-summary">
+            <div class="products__debt-row">
+              <span>Target</span>
+              <UiMoney
+                :amount-cents="savingsStore.summaryForProduct(p).targetCents"
+                :currency="p.currency"
+              />
+            </div>
+            <div class="products__debt-row">
+              <span>Progress</span>
+              <strong>{{ savingsStore.summaryForProduct(p).progressPercent.toFixed(0) }}%</strong>
+            </div>
           </div>
         </UiCard>
       </div>

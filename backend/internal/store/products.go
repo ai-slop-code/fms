@@ -71,7 +71,7 @@ func (ProductApplier) Apply(ctx context.Context, ac opsync.ApplyCtx, op opsync.O
 func applyProductCreate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p productPayload) error {
 	kind := strings.TrimSpace(strDeref(p.Kind))
 	if !validProductKind(kind) {
-		return opsync.Reject("kind must be current, credit_card, loan or mortgage")
+		return opsync.Reject("kind must be current, credit_card, loan, mortgage or savings")
 	}
 	name := strings.TrimSpace(strDeref(p.Name))
 	if name == "" {
@@ -100,6 +100,8 @@ func applyProductCreate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p 
 		if p.CreditLimitCents != nil && *p.CreditLimitCents < 0 {
 			return opsync.Reject("credit_limit_cents must be non-negative")
 		}
+	} else if hasCreditCardFields(p) {
+		return opsync.Reject("credit-card fields are only valid on credit_card products")
 	}
 
 	_, err := ac.Tx.ExecContext(ctx,
@@ -145,6 +147,9 @@ func applyProductUpdate(ctx context.Context, ac opsync.ApplyCtx, uuid string, p 
 	}
 	if p.CreditLimitCents != nil && *p.CreditLimitCents < 0 {
 		return opsync.Reject("credit_limit_cents must be non-negative")
+	}
+	if existingKind != "credit_card" && hasCreditCardFields(p) {
+		return opsync.Reject("credit-card fields are only valid on credit_card products")
 	}
 
 	sets := []string{}
@@ -278,11 +283,15 @@ func validDayOfMonth(d int64) bool { return d >= 1 && d <= 28 }
 // kinds are added by 06-loans-and-mortgages; their terms live in loan_terms.
 func validProductKind(kind string) bool {
 	switch kind {
-	case "current", "credit_card", "loan", "mortgage":
+	case "current", "credit_card", "loan", "mortgage", "savings":
 		return true
 	default:
 		return false
 	}
+}
+
+func hasCreditCardFields(p productPayload) bool {
+	return p.CreditLimitCents != nil || p.StatementDay != nil || p.DueDay != nil
 }
 
 func strDeref(p *string) string {

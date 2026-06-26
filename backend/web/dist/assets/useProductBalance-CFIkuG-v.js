@@ -1,0 +1,1 @@
+function d(o,c){let n=o.opening_balance_cents,t=0;for(const e of c){if(e.deleted)continue;const s=(e.direction==="in"?e.amount_cents:-e.amount_cents)-e.fee_cents;e.status==="posted"?n+=s:e.status==="pending"&&(t+=s)}return{postedCents:n,pendingCents:t}}export{d as c};

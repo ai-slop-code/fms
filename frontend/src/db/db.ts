@@ -23,7 +23,7 @@ export interface MetaRow {
   value: unknown
 }
 
-export type ProductKind = 'current' | 'credit_card' | 'loan' | 'mortgage'
+export type ProductKind = 'current' | 'credit_card' | 'loan' | 'mortgage' | 'savings'
 
 /** Local projection of a `product` entity (05-products-and-ledger §3.2). */
 export interface ProductRow {
@@ -104,6 +104,33 @@ export interface RefixPeriodRow {
   updated_at: string
 }
 
+/** Local projection of a `savings_goal` entity (09-savings §3.1). */
+export interface SavingsGoalRow {
+  uuid: string
+  product_uuid: string
+  name: string
+  buffer_months: number
+  target_date?: string | null
+  target_horizon_months?: number | null
+  deleted: number // 0 | 1 (indexed)
+  updated_at: string
+}
+
+/** Local projection of a `savings_goal_expense` entity (09-savings §3.2). */
+export interface SavingsGoalExpenseRow {
+  uuid: string
+  goal_uuid: string
+  label: string
+  amount_cents: number
+  currency: string
+  sort_order: number
+  linked_category_uuid?: string | null
+  linked_transaction_uuid?: string | null
+  linked_recurring_uuid?: string | null
+  deleted: number // 0 | 1 (indexed)
+  updated_at: string
+}
+
 /** Cached bank registry row (reference data, §6.4). */
 export interface BankRow {
   code: string
@@ -118,6 +145,8 @@ export class FmsDatabase extends Dexie {
   transactions!: Table<TransactionRow, string>
   loan_terms!: Table<LoanTermRow, string>
   loan_refix_periods!: Table<RefixPeriodRow, string>
+  savings_goals!: Table<SavingsGoalRow, string>
+  savings_goal_expenses!: Table<SavingsGoalExpenseRow, string>
   banks!: Table<BankRow, string>
 
   constructor() {
@@ -167,6 +196,18 @@ export class FmsDatabase extends Dexie {
             }
           })
       })
+    // v5 adds savings goal projection tables (09-savings §6.1).
+    this.version(5).stores({
+      outbox: '++localId, op_id, entity_kind, entity_uuid, state',
+      meta: 'key',
+      products: 'uuid, kind, bank_code, deleted',
+      transactions: 'uuid, product_uuid, booked_at, status, deleted, [product_uuid+booked_at]',
+      loan_terms: 'uuid, product_uuid, deleted',
+      loan_refix_periods: 'uuid, product_uuid, from_date, deleted',
+      savings_goals: 'uuid, product_uuid, deleted',
+      savings_goal_expenses: 'uuid, goal_uuid, sort_order, deleted',
+      banks: 'code',
+    })
   }
 }
 

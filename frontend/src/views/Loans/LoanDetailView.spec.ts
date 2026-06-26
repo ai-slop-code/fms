@@ -1,9 +1,12 @@
 import { ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { LoanSchedule } from '@/api/loans'
 import type { ProductRow, RefixPeriodRow } from '@/db/db'
 
-const schedules = ref<Record<string, any>>({})
+const schedules = ref<
+  Record<string, { schedule: LoanSchedule; computedAt: string; stale: boolean }>
+>({})
 const scheduleErrors = ref<Record<string, string>>({})
 const refixes = ref<RefixPeriodRow[]>([])
 
@@ -80,10 +83,14 @@ const stubs = {
   UiInput: {
     props: ['modelValue'],
     emits: ['update:modelValue'],
-    template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+    template:
+      '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
   },
   UiModal: { props: ['open'], template: '<div v-if="open"><slot /><slot name="footer" /></div>' },
-  UiMoney: { props: ['amountCents', 'currency'], template: '<span>{{ amountCents }} {{ currency }}</span>' },
+  UiMoney: {
+    props: ['amountCents', 'currency'],
+    template: '<span>{{ amountCents }} {{ currency }}</span>',
+  },
   UiSelect: {
     props: ['modelValue', 'options'],
     emits: ['update:modelValue'],
@@ -225,7 +232,10 @@ describe('LoanDetailView', () => {
 
     const wrapper = mount(LoanDetailView, { global: { stubs } })
     await Promise.resolve()
-    await wrapper.findAll('button').find((button) => button.text() === 'Add refix')!.trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Add refix')!
+      .trigger('click')
 
     expect((wrapper.find('input').element as HTMLInputElement).value).toBe('2032-05-10')
   })
@@ -233,8 +243,14 @@ describe('LoanDetailView', () => {
   it('records a scheduled payment from amount and inferred schedule split', async () => {
     const wrapper = mount(LoanDetailView, { global: { stubs } })
     await Promise.resolve()
-    await wrapper.findAll('button').find((button) => button.text() === 'Record payment')!.trigger('click')
-    await wrapper.findAll('button').find((button) => button.text() === 'Record')!.trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Record payment')!
+      .trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Record')!
+      .trigger('click')
 
     expect(loansStore.recordPayment).toHaveBeenCalledWith({
       product_uuid: 'mortgage-1',
@@ -250,10 +266,16 @@ describe('LoanDetailView', () => {
   it('records an extra down payment as all principal', async () => {
     const wrapper = mount(LoanDetailView, { global: { stubs } })
     await Promise.resolve()
-    await wrapper.findAll('button').find((button) => button.text() === 'Record payment')!.trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Record payment')!
+      .trigger('click')
     await wrapper.find('select').setValue('extra')
     await wrapper.findAll('input')[1].setValue('1000')
-    await wrapper.findAll('button').find((button) => button.text() === 'Record')!.trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Record')!
+      .trigger('click')
 
     expect(loansStore.recordExtraPayment).toHaveBeenCalledWith({
       product_uuid: 'mortgage-1',

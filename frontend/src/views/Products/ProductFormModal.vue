@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useProductsStore, type ProductInput } from '@/stores/useProductsStore'
 import { useLoansStore, type LoanTermInput } from '@/stores/useLoansStore'
+import { useSavingsStore } from '@/stores/useSavingsStore'
 import type { LoanMethod, ProductRow } from '@/db/db'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
@@ -15,9 +16,10 @@ const emit = defineEmits<{ saved: [uuid: string] }>()
 
 const store = useProductsStore()
 const loansStore = useLoansStore()
+const savingsStore = useSavingsStore()
 const { banks } = storeToRefs(store)
 
-const kind = ref<'current' | 'credit_card' | 'loan' | 'mortgage'>('current')
+const kind = ref<'current' | 'credit_card' | 'loan' | 'mortgage' | 'savings'>('current')
 const name = ref('')
 const bankCode = ref('')
 const currency = ref('EUR')
@@ -33,6 +35,11 @@ const startDate = ref('')
 const fixUntil = ref('')
 const amortization = ref<LoanMethod>('annuity')
 const paymentDay = ref('1')
+const bufferMonths = ref('6')
+const targetHorizonMonths = ref('')
+const targetDate = ref('')
+const expenseLabel = ref('')
+const expenseAmount = ref('')
 const error = ref('')
 const submitting = ref(false)
 
@@ -43,11 +50,13 @@ const kindOptions = [
   { label: 'Credit card', value: 'credit_card' },
   { label: 'Loan', value: 'loan' },
   { label: 'Mortgage', value: 'mortgage' },
+  { label: 'Savings', value: 'savings' },
 ]
 
 const bankOptions = computed(() => banks.value.map((b) => ({ label: b.name, value: b.code })))
 
 const isMortgage = computed(() => kind.value === 'mortgage')
+const isSavings = computed(() => kind.value === 'savings')
 
 const methodOptions = [
   { label: 'Annuity (level payment)', value: 'annuity' },
@@ -95,6 +104,11 @@ function reset(): void {
   fixUntil.value = sameDayNextYear(startDate.value)
   amortization.value = 'annuity'
   paymentDay.value = '1'
+  bufferMonths.value = '6'
+  targetHorizonMonths.value = ''
+  targetDate.value = ''
+  expenseLabel.value = ''
+  expenseAmount.value = ''
   error.value = ''
 }
 
@@ -116,7 +130,8 @@ function validate(): string {
   if (!isEdit.value && isMortgage.value) {
     if (inputToCents(principal.value) <= 0) return 'Principal must be greater than 0.'
     const months = Number(termMonths.value)
-    if (!(Number.isInteger(months) && months > 0)) return 'Term must be a positive number of months.'
+    if (!(Number.isInteger(months) && months > 0))
+      return 'Term must be a positive number of months.'
     if (!startDate.value) return 'Start date is required.'
     if (!fixUntil.value) return 'Fix until is required.'
     if (startDate.value >= fixUntil.value) return 'Fix until must be after the start date.'
@@ -124,6 +139,18 @@ function validate(): string {
     if (!(day >= 1 && day <= 28)) return 'Payment day must be 1–28.'
     if (String(annualRate.value).trim() === '') return 'Annual rate is required.'
     if (percentToBps(annualRate.value) < 0) return 'Rate cannot be negative.'
+  }
+  if (!isEdit.value && isSavings.value) {
+    const months = Number(bufferMonths.value)
+    if (!(Number.isInteger(months) && months > 0)) return 'Buffer months must be positive.'
+    if (String(targetHorizonMonths.value).trim()) {
+      const horizon = Number(targetHorizonMonths.value)
+      if (!(Number.isInteger(horizon) && horizon > 0)) return 'Target horizon must be positive.'
+    }
+    if (expenseLabel.value.trim() || String(expenseAmount.value).trim()) {
+      if (!expenseLabel.value.trim()) return 'Expense label is required.'
+      if (inputToCents(expenseAmount.value) <= 0) return 'Expense amount must be greater than 0.'
+    }
   }
   return ''
 }
@@ -162,7 +189,31 @@ async function onSubmit(): Promise<void> {
         statement_day: isCard ? Number(statementDay.value) : null,
         due_day: isCard ? Number(dueDay.value) : null,
       }
-      const uuid = await store.createProduct(input)
+      let uuid: string
+      if (isSavings.value) {
+        uuid = await savingsStore.createSavingsProductWithGoal({
+          product: { ...input, kind: 'savings' },
+          goal: {
+            name: name.value.trim(),
+            buffer_months: Number(bufferMonths.value),
+            target_date: targetDate.value || null,
+            target_horizon_months: String(targetHorizonMonths.value).trim()
+              ? Number(targetHorizonMonths.value)
+              : null,
+          },
+          expenses:
+            expenseLabel.value.trim() && String(expenseAmount.value).trim()
+              ? [
+                  {
+                    label: expenseLabel.value.trim(),
+                    amount_cents: inputToCents(expenseAmount.value),
+                  },
+                ]
+              : [],
+        })
+      } else {
+        uuid = await store.createProduct(input)
+      }
       if (isMortgage.value) {
         const term: LoanTermInput = {
           product_uuid: uuid,
@@ -215,6 +266,17 @@ async function onSubmit(): Promise<void> {
         <UiInput v-model="fixUntil" label="Fix until" type="date" />
         <UiSelect v-model="amortization" label="Amortization" :options="methodOptions" />
         <UiInput v-model="paymentDay" label="Payment day (1–28)" type="number" />
+      </template>
+      <template v-if="!isEdit && isSavings">
+        <UiInput v-model="bufferMonths" label="Buffer months" type="number" />
+        <UiInput v-model="targetDate" label="Target date (optional)" type="date" />
+        <UiInput
+          v-model="targetHorizonMonths"
+          label="Target horizon months (optional)"
+          type="number"
+        />
+        <UiInput v-model="expenseLabel" label="First monthly expense label (optional)" />
+        <UiInput v-model="expenseAmount" label="First monthly expense amount" type="number" />
       </template>
       <p v-if="error" class="product-form__error">{{ error }}</p>
     </form>

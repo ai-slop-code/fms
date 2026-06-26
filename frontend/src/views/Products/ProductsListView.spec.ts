@@ -3,11 +3,19 @@ import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProductRow } from '@/db/db'
 
+interface ProductScheduleSummary {
+  original_principal_cents: number
+  current_outstanding_cents: number
+  next_installment_date: string | null
+  current_refix_end_date: string | null
+}
+
 const currentAccounts = ref<ProductRow[]>([])
 const creditCards = ref<ProductRow[]>([])
 const loans = ref<ProductRow[]>([])
 const mortgages = ref<ProductRow[]>([])
-const schedules = ref<Record<string, any>>({})
+const savingsProducts = ref<ProductRow[]>([])
+const schedules = ref<Record<string, { schedule: { summary: ProductScheduleSummary } }>>({})
 
 const start = vi.fn()
 const loadBanks = vi.fn().mockResolvedValue(undefined)
@@ -16,7 +24,7 @@ const loadSchedule = vi.fn().mockResolvedValue(undefined)
 vi.mock('pinia', () => ({
   storeToRefs: (store: { __type: string }) =>
     store.__type === 'products'
-      ? { currentAccounts, creditCards, loans, mortgages }
+      ? { currentAccounts, creditCards, loans, mortgages, savingsProducts }
       : { schedules },
 }))
 
@@ -39,6 +47,13 @@ vi.mock('@/stores/useProductsStore', () => ({
 
 vi.mock('@/stores/useLoansStore', () => ({
   useLoansStore: () => ({ __type: 'loans', start: vi.fn(), loadSchedule }),
+}))
+
+vi.mock('@/stores/useSavingsStore', () => ({
+  useSavingsStore: () => ({
+    start: vi.fn(),
+    summaryForProduct: () => ({ targetCents: 900000, progressPercent: 25 }),
+  }),
 }))
 
 vi.mock('@/db/db', () => ({
@@ -67,7 +82,10 @@ const stubs = {
   UiCard: { props: ['title'], template: '<section><h2>{{ title }}</h2><slot /></section>' },
   UiBadge: { template: '<span><slot /></span>' },
   UiEmptyState: { props: ['title', 'message'], template: '<div>{{ title }} {{ message }}</div>' },
-  UiMoney: { props: ['amountCents', 'currency'], template: '<span>{{ amountCents }} {{ currency }}</span>' },
+  UiMoney: {
+    props: ['amountCents', 'currency'],
+    template: '<span>{{ amountCents }} {{ currency }}</span>',
+  },
   ProductFormModal: { template: '<div />' },
 }
 
@@ -77,6 +95,7 @@ describe('ProductsListView', () => {
     creditCards.value = []
     loans.value = [loanProduct]
     mortgages.value = []
+    savingsProducts.value = []
     schedules.value = {
       'loan-1': {
         schedule: {

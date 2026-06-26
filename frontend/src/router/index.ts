@@ -40,6 +40,11 @@ const router = createRouter({
           name: 'loan-detail',
           component: () => import('@/views/Loans/LoanDetailView.vue'),
         },
+        {
+          path: 'savings/:uuid',
+          name: 'savings-detail',
+          component: () => import('@/views/Savings/SavingsDetailView.vue'),
+        },
       ],
     },
   ],

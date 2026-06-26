@@ -116,6 +116,8 @@ func run() error {
 	srv.Sync.Register(store.TransactionApplier{})
 	srv.Sync.Register(store.LoanTermApplier{})
 	srv.Sync.Register(store.LoanRefixApplier{})
+	srv.Sync.Register(store.SavingsGoalApplier{})
+	srv.Sync.Register(store.SavingsGoalExpenseApplier{})
 
 	srv.SetReady()
 

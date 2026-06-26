@@ -101,6 +101,13 @@ func currentProduct() map[string]any {
 	}
 }
 
+func savingsProduct() map[string]any {
+	return map[string]any{
+		"kind": "savings", "name": "Buffer", "bank_code": "slsp",
+		"currency": "EUR", "opening_balance_cents": 50000,
+	}
+}
+
 func TestProductApplierCreate(t *testing.T) {
 	db := newTenantDB(t)
 	reg := newRegistry()
@@ -111,14 +118,15 @@ func TestProductApplierCreate(t *testing.T) {
 		"kind": "credit_card", "name": "Card", "bank_code": "revolut", "currency": "EUR",
 		"credit_limit_cents": 200000, "statement_day": 15, "due_day": 25,
 	})))
+	mustAccept(t, push(t, db, reg, op("product", "p3", opsync.OpCreate, savingsProduct())))
 
 	s := store.NewStore(db)
 	products, err := s.ListProducts(ctx, false)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(products) != 2 {
-		t.Fatalf("got %d products want 2", len(products))
+	if len(products) != 3 {
+		t.Fatalf("got %d products want 3", len(products))
 	}
 
 	got, err := s.GetProduct(ctx, "p2")
@@ -153,9 +161,9 @@ func TestProductApplierRejections(t *testing.T) {
 	reg := newRegistry()
 
 	cases := []map[string]any{
-		{"kind": "savings", "name": "X", "bank_code": "slsp", "currency": "EUR"},
 		{"kind": "current", "name": "X", "bank_code": "nope", "currency": "EUR"},
 		{"kind": "credit_card", "name": "X", "bank_code": "slsp", "currency": "EUR", "statement_day": 31},
+		{"kind": "savings", "name": "X", "bank_code": "slsp", "currency": "EUR", "statement_day": 15},
 		{"kind": "current", "name": "", "bank_code": "slsp", "currency": "EUR"},
 		{"kind": "current", "name": "X", "bank_code": "slsp", "currency": "EU"},
 	}

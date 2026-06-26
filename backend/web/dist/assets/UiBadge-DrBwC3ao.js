@@ -1,1 +1,0 @@
-import{d as s,c as o,N as t,P as n,o as r,_ as c}from"./index-BHguE9F2.js";const d=s({__name:"UiBadge",props:{variant:{}},setup(a){return(e,i)=>(r(),o("span",{class:t(["ui-badge",`ui-badge--${a.variant??"neutral"}`])},[n(e.$slots,"default",{},void 0)],2))}}),p=c(d,[["__scopeId","data-v-c49f8331"]]);export{p as U};

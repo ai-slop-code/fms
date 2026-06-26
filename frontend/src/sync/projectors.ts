@@ -5,23 +5,44 @@ import {
   type TransactionRow,
   type LoanTermRow,
   type RefixPeriodRow,
+  type SavingsGoalRow,
+  type SavingsGoalExpenseRow,
 } from '@/db/db'
 import { registerProjector } from './registry'
 
-type Table = 'products' | 'transactions' | 'loan_terms' | 'loan_refix_periods'
+type Table =
+  | 'products'
+  | 'transactions'
+  | 'loan_terms'
+  | 'loan_refix_periods'
+  | 'savings_goals'
+  | 'savings_goal_expenses'
 
 // Snapshots of pre-write projection rows keyed by op_id, captured when a store
 // applies an optimistic update/delete so a server rejection can be rolled back
 // to the exact prior state. Creates need no snapshot (rollback deletes the row).
 const snapshots = new Map<
   string,
-  ProductRow | TransactionRow | LoanTermRow | RefixPeriodRow | undefined
+  | ProductRow
+  | TransactionRow
+  | LoanTermRow
+  | RefixPeriodRow
+  | SavingsGoalRow
+  | SavingsGoalExpenseRow
+  | undefined
 >()
 
 /** recordSnapshot stores the prior row (or undefined) for a pending op_id. */
 export function recordSnapshot(
   opId: string,
-  row: ProductRow | TransactionRow | LoanTermRow | RefixPeriodRow | undefined,
+  row:
+    | ProductRow
+    | TransactionRow
+    | LoanTermRow
+    | RefixPeriodRow
+    | SavingsGoalRow
+    | SavingsGoalExpenseRow
+    | undefined,
 ): void {
   snapshots.set(opId, row)
 }
@@ -144,6 +165,60 @@ async function applyLoanRefixRemote(op: Op): Promise<void> {
   await db.loan_refix_periods.put(merged)
 }
 
+async function applySavingsGoalRemote(op: Op): Promise<void> {
+  if (op.op_type === 'delete') {
+    await db.savings_goals.update(op.entity_uuid, {
+      deleted: 1,
+      updated_at: op.created_at ?? new Date().toISOString(),
+    })
+    return
+  }
+  const existing = await db.savings_goals.get(op.entity_uuid)
+  const base: SavingsGoalRow = {
+    uuid: op.entity_uuid,
+    product_uuid: '',
+    name: '',
+    buffer_months: 1,
+    deleted: 0,
+    updated_at: op.created_at ?? new Date().toISOString(),
+  }
+  const merged: SavingsGoalRow = {
+    ...base,
+    ...(existing ?? {}),
+    ...(payloadOf(op) as Partial<SavingsGoalRow>),
+  }
+  merged.uuid = op.entity_uuid
+  await db.savings_goals.put(merged)
+}
+
+async function applySavingsExpenseRemote(op: Op): Promise<void> {
+  if (op.op_type === 'delete') {
+    await db.savings_goal_expenses.update(op.entity_uuid, {
+      deleted: 1,
+      updated_at: op.created_at ?? new Date().toISOString(),
+    })
+    return
+  }
+  const existing = await db.savings_goal_expenses.get(op.entity_uuid)
+  const base: SavingsGoalExpenseRow = {
+    uuid: op.entity_uuid,
+    goal_uuid: '',
+    label: '',
+    amount_cents: 0,
+    currency: '',
+    sort_order: 0,
+    deleted: 0,
+    updated_at: op.created_at ?? new Date().toISOString(),
+  }
+  const merged: SavingsGoalExpenseRow = {
+    ...base,
+    ...(existing ?? {}),
+    ...(payloadOf(op) as Partial<SavingsGoalExpenseRow>),
+  }
+  merged.uuid = op.entity_uuid
+  await db.savings_goal_expenses.put(merged)
+}
+
 async function rollback(table: Table, op: Op): Promise<void> {
   if (op.op_type === 'create') {
     await db.table(table).delete(op.entity_uuid)
@@ -184,5 +259,15 @@ export function registerDomainProjectors(): void {
     kind: 'loan_refix',
     applyRemote: applyLoanRefixRemote,
     rollback: (op) => rollback('loan_refix_periods', op),
+  })
+  registerProjector({
+    kind: 'savings_goal',
+    applyRemote: applySavingsGoalRemote,
+    rollback: (op) => rollback('savings_goals', op),
+  })
+  registerProjector({
+    kind: 'savings_goal_expense',
+    applyRemote: applySavingsExpenseRemote,
+    rollback: (op) => rollback('savings_goal_expenses', op),
   })
 }

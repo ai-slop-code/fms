@@ -67,7 +67,10 @@ function buildRatePeriods(term: LoanTermRow, refixes: RefixPeriodRow[]): RatePer
   }
 
   if (term.annual_rate_bps != null && start.getTime() < explicit[0].from.getTime()) {
-    return [{ from: start, to: explicit[0].from, annual_rate_bps: term.annual_rate_bps }, ...explicit]
+    return [
+      { from: start, to: explicit[0].from, annual_rate_bps: term.annual_rate_bps },
+      ...explicit,
+    ]
   }
 
   return explicit
@@ -201,7 +204,10 @@ function summarize(
     }
   }
   for (const extra of extras) {
-    if ((lastElapsed == null || extra.date.getTime() > lastElapsed.getTime()) && extra.date.getTime() <= asOf.getTime()) {
+    if (
+      (lastElapsed == null || extra.date.getTime() > lastElapsed.getTime()) &&
+      extra.date.getTime() <= asOf.getTime()
+    ) {
       summary.current_outstanding_cents -= extra.amount_cents
     }
   }
